@@ -12,6 +12,7 @@
 <link href="favicon-64.png?v=0.7.1" rel="icon" sizes="64x64" type="image/png"/>
 <link href="apple-touch-icon.png?v=0.7.1" rel="apple-touch-icon"/>
 <link href="style.css?v=1.1.0" rel="stylesheet"/>
+<link href="school-explorer.css?v=1.2.0" rel="stylesheet"/>
 </head>
 <body>
 <div aria-hidden="true" class="motion-scene">
@@ -89,7 +90,7 @@
 </button><button class="nav-button" data-view="ops" type="button"><span class="nav-icon">▥</span><span><b>Operação & logs</b><small>Kanban, cobranças e mudanças</small></span></button>
 <button class="nav-button" data-view="school" type="button">
 <span class="nav-icon">◎</span>
-<span><b>Escola</b><small>Histórico individual</small></span>
+<span><b>Escolas</b><small>Histórico individual</small></span>
 </button>
 
 <button class="nav-button" data-view="assistant" type="button">
@@ -104,7 +105,7 @@
 </nav>
 <div class="sidebar-bottom">
 <div class="storage-chip"><span class="pulse-dot"></span><div><strong>Cloud Firestore</strong><small>Sincronização protegida</small></div></div>
-<div class="version">MFS v1.1.0 · Companion</div>
+<div class="version">MFS v1.2.0 · Companion</div>
 </div>
 </aside>
 <div class="workspace">
@@ -159,30 +160,46 @@
 <section class="card sync-log-card"><div class="card-title-row"><div><p class="eyebrow">Logs de sincronização</p><h3>O que mudou</h3><p class="muted">Cada alteração aplicada pelo Companion fica registrada aqui.</p></div><span class="step-badge" id="syncLogCount">0</span></div><div class="sync-log-list" id="syncLogList"><div class="assistant-loading">Nenhuma alteração registrada para esta data.</div></div></section>
 </section>
 <section class="view" data-view-panel="school" id="view-school">
-<div class="hero-row">
-<div>
-<p class="eyebrow">Visão individual</p>
-<h2>Histórico da escola</h2>
-<p class="muted">Consulte os calendários mensais e abra o relatório da escola para cobranças, ajustes e liberações.</p>
+<div id="schoolDirectory">
+  <div class="school-directory-heading">
+    <div><h2>Escolas</h2><p id="schoolDirectoryCount" class="muted" aria-live="polite"></p></div>
+    <div class="field"><label for="schoolDirectorySearch">Buscar escola</label><input id="schoolDirectorySearch" type="search" autocomplete="off"></div>
+  </div>
+  <ul id="schoolDirectoryCards" class="school-directory-grid"></ul>
+  <p id="schoolDirectoryEmpty" class="muted" hidden></p>
 </div>
-<div class="source-badge">Escola · histórico interativo</div>
+<div id="schoolDetail" hidden>
+  <button class="button ghost school-back" id="returnToSchoolDirectory" type="button">Todas as escolas</button>
+  <div class="school-detail-heading">
+    <div id="schoolHistoryHeader"></div>
+    <div class="school-detail-actions">
+      <button class="button ghost" id="schoolHistoryProfile" type="button">Perfil da escola</button>
+      <button class="button ghost" id="refreshSchoolHistory" type="button">Atualizar histórico</button>
+    </div>
+  </div>
+  <div class="school-detail-bar">
+    <nav class="school-detail-tabs" aria-label="Visualizações da escola">
+      <button type="button" data-school-panel="calendar" aria-pressed="true">Calendário</button>
+      <button type="button" data-school-panel="report" aria-pressed="false">Relatório diário</button>
+      <button type="button" data-school-panel="pending" aria-pressed="false">Pendências</button>
+      <button type="button" data-school-panel="releases" aria-pressed="false">Liberações</button>
+    </nav>
+    <div class="school-detail-actions">
+      <button class="button ghost" id="schoolHistoryCharge" type="button">Cobrança WhatsApp</button>
+      <button class="button ghost" id="schoolHistoryImage" type="button">Imagem do calendário</button>
+      <button class="button ghost" id="schoolHistorySql" type="button">SQL de ajuste</button>
+    </div>
+  </div>
+  <div class="school-month-bar" id="schoolMonthBar" hidden>
+    <h3 id="schoolMonthHeading"></h3>
+    <div class="school-month-controls">
+      <button class="button ghost" id="schoolMonthPrevious" type="button">Anterior</button>
+      <select id="schoolHistoryMonth" data-native-control aria-label="Mês do calendário"></select>
+      <button class="button ghost" id="schoolMonthNext" type="button">Próximo</button>
+    </div>
+  </div>
+  <div id="schoolHistoryMonths"></div>
 </div>
-<div class="card school-history-toolbar">
-<div class="field grow">
-<label for="schoolHistorySelect">Escola</label>
-<select id="schoolHistorySelect"></select>
-</div>
-<button class="button ghost" disabled="" id="schoolHistoryProfile" type="button">Perfil da escola</button>
-<button class="button ghost" id="refreshSchoolHistory" type="button">Atualizar histórico</button>
-<button class="button ghost" id="schoolHistoryReport" type="button" hidden>Relatório e ajustes</button>
-</div>
-<div class="school-history-header" id="schoolHistoryHeader">
-<article class="card history-empty-card">
-<strong>Selecione uma escola</strong>
-<span>Os calendários mensais aparecerão aqui.</span>
-</article>
-</div>
-<div class="school-history-months" id="schoolHistoryMonths"></div>
 </section>
 
 <section class="view" data-view-panel="assistant" id="view-assistant">
@@ -316,7 +333,7 @@
 <header class="modal-header"><div><p class="eyebrow">MFS Companion</p><h3>Sync Monitora</h3></div><button class="modal-close" id="closeSyncModal" type="button">×</button></header>
 <div class="modal-body">
 <p class="muted">Deixe a página inicial do Monitora aberta. O Companion traz o resultado para os calendários e para a central do MFS.</p>
-<p class="muted"><a href="downloads/mfs-companion-opera-v0.6.2.zip" download>Baixar o novo MFS Companion para Opera GX</a></p>
+<p class="muted"><a href="downloads/mfs-companion-opera-v0.6.3.zip" download>Baixar o MFS Companion para Opera GX</a></p>
 <div class="field"><label for="syncCompanionId">ID do Companion</label><input id="syncCompanionId" type="text" maxlength="32" autocomplete="off" spellcheck="false"></div>
 <div class="editor-context"><div class="field"><label for="syncFrom">Data inicial</label><input id="syncFrom" type="date"></div><div class="field"><label for="syncTo">Data final</label><input id="syncTo" type="date"></div></div>
 <div class="sync-result" id="syncResult" role="status">Escolha o período da consulta.</div>
@@ -335,9 +352,9 @@
 <div aria-live="polite" class="toast" id="toast" role="status"></div>
 <script src="firebase-config.js?v=1.0.1"></script>
 <script src="companion/core.js?v=0.6.2"></script>
-<script src="companion/attendance-core.js?v=0.6.2"></script>
+<script src="companion/attendance-core.js?v=0.6.3"></script>
 <script src="companion/attendance-image.js?v=0.6.2"></script>
 <script src="mfs-attendance-model.js?v=0.6.2"></script>
-<script src="app.js?v=1.1.0" type="module"></script>
+<script src="app.js?v=1.2.0" type="module"></script>
 </body>
 </html>

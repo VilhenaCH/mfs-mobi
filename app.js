@@ -83,6 +83,9 @@ const state = {
   schoolProfileData: null,
   schoolHistoryId: null,
   schoolHistoryRecords: {},
+  schoolHistoryMonth: null,
+  schoolHistoryDay: null,
+  schoolHistoryPanel: "calendar",
   schoolHistoryRequest: 0,
   schoolCredentials: [],
   vaultPassphrase: null,
@@ -266,7 +269,7 @@ function openSelectPortal(wrapper) {
 }
 
 function enhanceSelect(select) {
-  if (!select || select.multiple) return;
+  if (!select || select.multiple || select.hasAttribute("data-native-control")) return;
 
   // Selects já inicializados não devem ser reconstruídos automaticamente.
   // A atualização explícita é feita por syncCustomSelect() quando necessário.
@@ -516,9 +519,8 @@ async function handleAuthState(user) {
   state.nativeFingerprint = null;
   state.nativeScan = null;
   state.syncRuns = [];
-  state.schoolHistoryId = null;
-  state.schoolHistoryRecords = {};
-  state.schoolHistoryRequest++;
+  resetSchoolHistory();
+  $("#schoolDirectorySearch").value = "";
 
   if (!user) {
     showOnlyGate("loginGate");
@@ -609,7 +611,7 @@ function subscribeSchools() {
     snapshot.forEach(snap => { schools[snap.id] = { id: snap.id, ...snap.data() }; });
     state.schoolCatalog = schools;
     refreshNativeProjection();
-    renderSchoolHistorySelector();
+    renderSchoolDirectory();
     scheduleMonitorRender();
 
   }, error => {
@@ -624,8 +626,9 @@ function subscribeMonths() {
     snapshot.forEach(snap => { months[snap.id] = { id: snap.id, ...snap.data() }; });
     state.months = months;
     renderMonthSelect();
-    renderSchoolHistorySelector();
+    renderSchoolDirectory();
     scheduleMonitorRender();
+    if (state.schoolHistoryId && $("#view-school")?.classList.contains("active")) loadSchoolHistory();
   }, error => console.error("Falha ao carregar meses:", error));
 }
 
@@ -735,7 +738,10 @@ function schoolMatches(schoolId, meta, record) {
 function scheduleMonitorRender(delay = 90) {
   clearTimeout(monitorRenderTimer);
   monitorRenderTimer = setTimeout(() => {
-    requestAnimationFrame(() => renderMonitor());
+    requestAnimationFrame(() => {
+      renderMonitor();
+      if ($("#view-school")?.classList.contains("active") && !state.schoolHistoryId) renderSchoolDirectory();
+    });
   }, delay);
 }
 
@@ -1408,112 +1414,281 @@ async function toggleUser(uid,currentlyActive) {
 }
 
 
-function renderSchoolHistorySelector() {
-  const select = $("#schoolHistorySelect");
-  if (!select) return;
-  const schools = Object.values(state.schools || {})
-    .filter(meta => meta?.active !== false)
-    .sort((a,b) => (a.name || a.id).localeCompare(b.name || b.id, "pt-BR"));
+function schoolElement(tag, text, className) {
+  const node = document.createElement(tag);
+  if (text !== undefined && text !== null) node.textContent = text;
+  if (className) node.className = className;
+  return node;
+}
 
-  if (!schools.length) {
-    state.schoolHistoryId = null;
-    state.schoolHistoryRecords = {};
-    state.schoolHistoryRequest++;
-    $("#schoolHistoryReport").hidden = true;
-    $("#schoolHistoryProfile").disabled = true;
-    select.innerHTML = '<option value="">Nenhuma escola carregada</option>';
-    select.disabled = true;
-    syncCustomSelect(select);
+function resetSchoolHistory() {
+  state.schoolHistoryId = null;
+  state.schoolHistoryRecords = {};
+  state.schoolHistoryMonth = null;
+  state.schoolHistoryDay = null;
+  state.schoolHistoryPanel = "calendar";
+  state.schoolHistoryRequest++;
+}
+
+function schoolAdjustmentCount(id) {
+  const model = state.nativeSnapshot;
+  const report = model?.schools?.[id]?.report;
+  const run = model?.run;
+  const outcome = run?.outcomes?.[id];
+  if (outcome?.error) return {text:"Consulta com falha",count:0};
+  if (!outcome && run?.startedAt && !run.finishedAt && run.schools?.some(school => school.id === id)) return {text:"A consultar",count:0};
+  const record = state.records[id];
+  const marks = record ? Object.values(record.s || {}).join("") : "";
+  const count = report ? report.pending.length : [...marks].filter(ch => ch === "R" || ch === "B").length;
+  const incomplete = outcome?.missing?.length || model?.schools?.[id]?.lastScan?.unknown;
+  if (!count && incomplete) return {text:"Leitura parcial",count};
+  if (!report && !/[GRBJX]/.test(marks)) return {text:"Aguardando leitura",count};
+  return {text:count ? count + (count === 1 ? " turno para ajuste" : " turnos para ajuste") : "Sem turnos para ajuste",count};
+}
+
+function renderSchoolDirectory() {
+  const selected = state.schools[state.schoolHistoryId];
+  if (state.schoolHistoryId && (!selected || selected.active === false)) resetSchoolHistory();
+  $("#schoolDirectory").hidden = Boolean(state.schoolHistoryId);
+  $("#schoolDetail").hidden = !state.schoolHistoryId;
+  if (state.schoolHistoryId) return;
+  const schools = Object.values(state.schools).filter(school => school.active !== false)
+    .sort((a,b) => (a.name || a.id).localeCompare(b.name || b.id,"pt-BR"));
+  const search = normalizeText($("#schoolDirectorySearch").value);
+  const matching = schools.filter(school => normalizeText([school.name,school.id,school.inep,school.area,school.city].join(" ")).includes(search));
+  $("#schoolDirectoryCount").textContent = (search ? matching.length + " de " : "") + schools.length
+    + (schools.length === 1 ? " escola" : " escolas");
+  const cards = matching.map(school => {
+    const status = schoolAdjustmentCount(school.id);
+    const item = schoolElement("li");
+    const button = schoolElement("button",null,"school-directory-card" + (status.count ? " has-pending" : ""));
+    button.type = "button";
+    button.dataset.schoolHistory = school.id;
+    button.append(schoolElement("strong",school.name || school.id),schoolElement("span",status.text));
+    item.append(button);
+    return item;
+  });
+  $("#schoolDirectoryCards").replaceChildren(...cards);
+  $("#schoolDirectoryEmpty").hidden = Boolean(cards.length);
+  $("#schoolDirectoryEmpty").textContent = schools.length ? "Nenhuma escola corresponde à busca." : "Nenhuma escola carregada.";
+}
+
+function schoolReportContext() {
+  const record = state.nativeSnapshot?.schools?.[state.schoolHistoryId];
+  const report = record?.report;
+  if (!report) return null;
+  const A = globalThis.MonitoraAttendance;
+  return {record,report,months:A.imageMonths(report,record.releases,A.calendar(record,report))};
+}
+
+function schoolDayEntries(record,day) {
+  return SHIFT_ORDER.filter(shift => statusChar(record,shift,day) !== "." || record.releases?.[day]?.[shift]);
+}
+
+function chooseSchoolDay(month,record) {
+  if (state.schoolHistoryDay?.startsWith(month + "-")) return state.schoolHistoryDay;
+  let first = null;
+  for (let day = 1; day <= daysInMonth(month); day++) {
+    const entries = schoolDayEntries(record,day);
+    const date = month + "-" + pad2(day);
+    if (entries.some(shift => ["R","B"].includes(statusChar(record,shift,day)))) return date;
+    if (entries.length && !first) first = date;
+  }
+  return first || month + "-01";
+}
+
+function renderSchoolDay(record,date) {
+  const info = $("#schoolDayInfo");
+  if (!info) return;
+  const day = Number(date.slice(-2));
+  const legacy = !isNativeMonth(record.month || date.slice(0,7));
+  const entries = legacy ? effectiveShiftsForSchool(state.schoolHistoryId,record) : schoolDayEntries(record,day);
+  info.replaceChildren(schoolElement("h4",formatDateBR(date)));
+  if (!entries.length) {
+    info.append(schoolElement("p","Sem registro para este dia.","muted"));
     return;
   }
-
-  select.disabled = false;
-  if (!state.schoolHistoryId || !state.schools[state.schoolHistoryId]) state.schoolHistoryId = schools[0].id;
-  select.innerHTML = schools.map(meta => `<option value="${escapeHtml(meta.id)}" ${meta.id === state.schoolHistoryId ? "selected" : ""}>${escapeHtml(meta.name || meta.id)}</option>`).join("");
-  enhanceSelect(select);
-  select.value = state.schoolHistoryId;
-  syncCustomSelect(select);
-  if ($("#schoolHistoryProfile")) $("#schoolHistoryProfile").disabled = !state.schoolHistoryId;
-}
-
-function historyShiftsForMonth(schoolId, record, month) {
-  const currentMonth = localISODate().slice(0,7);
-  // No mês atual usamos a grade operacional recebida pelo Companion.
-  // Meses anteriores preservam exatamente os turnos existentes no histórico.
-  return month === currentMonth ? effectiveShiftsForSchool(schoolId, record) : recordShifts(record);
-}
-
-function historyStatusCounts(schoolId, record, month) {
-  const counts = { G:0, R:0, J:0 };
-  for (const shift of historyShiftsForMonth(schoolId, record, month)) {
-    for (const ch of record?.s?.[shift] || "") if (ch === "B") counts.J++; else if (ch in counts) counts[ch] += 1;
+  const list = schoolElement("ul");
+  for (const shift of entries) {
+    const status = STATUS_INFO[statusChar(record,shift,day)] || STATUS_INFO["?"];
+    const release = record.releases?.[day]?.[shift];
+    const reason = record.r?.[day]?.[shift] || "";
+    const item = schoolElement("li");
+    item.append(schoolElement("strong",SHIFT_LABELS[shift]),
+      document.createTextNode(" · " + status.label + (release ? " · Liberado para ajuste" : "") + (reason ? " · " + reason : "")));
+    if (legacy) reportButton(item,"Editar",() => openStatusEditor(state.schoolHistoryId,day,shift,date.slice(0,7)));
+    list.append(item);
   }
-  return counts;
+  info.append(list);
 }
 
-function renderHistoryCalendarHalf(schoolId, record, shifts, month, startDay, endDay) {
-  const cols = endDay - startDay + 1;
-  const headers = [];
-  const days = [];
-  for (let day = startDay; day <= endDay; day++) {
-    headers.push(`<div class="calendar-day-head"><span>${weekdayShort(month, day)}</span><strong>${String(day).padStart(2,"0")}</strong></div>`);
-    const chips = shifts.map(shift => {
-      const ch = statusChar(record, shift, day);
-      const info = STATUS_INFO[ch] || STATUS_INFO["?"];
-      const reason = record?.r?.[String(day)]?.[shift] || (ch === "X" ? record?.n?.[String(day)] : "") || (record?.releases?.[String(day)]?.[shift] ? "Liberado para ajuste" : "");
-      const title = `${String(day).padStart(2,"0")}/${month.slice(5,7)}/${month.slice(0,4)} · ${SHIFT_LABELS[shift]} · ${info.label}${reason ? ` · ${reason}` : ""}`;
-      return `<button class="status-chip history-status-chip ${info.cls}${reason ? " has-reason" : ""}" type="button" data-edit-status="1" data-school-id="${escapeHtml(schoolId)}" data-day="${day}" data-shift="${shift}" data-status-char="${ch}" data-month="${month}" data-selection-key="${escapeHtml(selectionKey(schoolId,day,shift,month))}" title="${escapeHtml(title)}">${shiftCode(shift)}</button>`;
-    }).join("");
-    days.push(`<div class="calendar-day">${chips}</div>`);
+function renderSchoolMonth(record,month) {
+  const grid = globalThis.MonitoraAttendance.monthGrid(month);
+  const schoolId = state.schoolHistoryId;
+  const activeDate = chooseSchoolDay(month,record);
+  state.schoolHistoryDay = activeDate;
+  const table = schoolElement("table",null,"school-month-grid");
+  table.setAttribute("aria-label","Calendário de " + monthLabel(month));
+  const heading = table.createTHead().insertRow();
+  for (const weekDay of ["Dom","Seg","Ter","Qua","Qui","Sex","Sáb"]) {
+    const th = schoolElement("th",weekDay);
+    th.scope = "col";
+    heading.append(th);
   }
-  return `<div class="calendar-half history-calendar-half"><div class="calendar-body"><div class="calendar-header" style="--cols:${cols}">${headers.join("")}</div><div class="calendar-grid" style="--cols:${cols}">${days.join("")}</div></div></div>`;
+  const body = table.createTBody();
+  let row;
+  for (const [index,date] of grid.entries()) {
+    if (index % 7 === 0) row = body.insertRow();
+    const cell = row.insertCell();
+    if (!date) { cell.className = "is-outside"; continue; }
+    const day = Number(date.slice(-2));
+    const turns = schoolDayEntries(record,day);
+    if (!turns.length) cell.classList.add("is-unread");
+    const button = schoolElement("button",String(day),"school-day-button");
+    button.type = "button";
+    button.dataset.schoolDay = date;
+    button.setAttribute("aria-label",formatDateBR(date) + " · ver turnos");
+    button.setAttribute("aria-pressed",String(date === activeDate));
+    cell.classList.toggle("is-selected",date === activeDate);
+    cell.append(button);
+    const shifts = schoolElement("div",null,"school-month-shifts");
+    for (const shift of turns) {
+      const char = statusChar(record,shift,day);
+      const status = STATUS_INFO[char] || STATUS_INFO["?"];
+      const release = record.releases?.[day]?.[shift];
+      const description = SHIFT_LABELS[shift] + " · " + status.label + (release ? " · Liberado para ajuste" : "");
+      const chip = schoolElement("button",shiftCode(shift),"status-chip " + status.cls + (release ? " released" : ""));
+      chip.type = "button";
+      chip.title = description;
+      chip.setAttribute("aria-label",formatDateBR(date) + " · " + description);
+      Object.assign(chip.dataset,{editStatus:"1",schoolId,day:String(day),shift,statusChar:char,month,
+        selectionKey:selectionKey(schoolId,day,shift,month)});
+      shifts.append(chip);
+    }
+    cell.append(shifts);
+  }
+  const wrap = schoolElement("div",null,"school-month-wrap");
+  wrap.append(table);
+  const legend = schoolElement("ul",null,"school-calendar-legend");
+  for (const [style,label] of [["","Frequência pendente"],["is-technician","Justificada pelo técnico"],
+    ["is-justified","Justificada pela escola"],["is-recorded","Frequência registrada"],["is-no-lesson","Dia não letivo"],
+    ["is-released","Liberado para ajuste"]]) {
+    const item = schoolElement("li",null,style);
+    item.append(schoolElement("i"),document.createTextNode(label));
+    legend.append(item);
+  }
+  const info = schoolElement("div",null,"card school-day-info");
+  info.id = "schoolDayInfo";
+  info.setAttribute("aria-live","polite");
+  $("#schoolHistoryMonths").replaceChildren(wrap,legend,info);
+  renderSchoolDay(record,activeDate);
+  restoreBulkSelectionInCalendar(wrap);
+}
+
+function renderSchoolReportPanel(context) {
+  const panel = schoolElement("div",null,"card school-panel-content");
+  const view = state.schoolHistoryPanel;
+  if (!context) {
+    panel.append(schoolElement("p","Faça uma consulta ao Monitora para gerar o relatório.","muted"));
+  } else {
+    const {record,report} = context;
+    const A = globalThis.MonitoraAttendance;
+    panel.append(schoolElement("h3",view === "report" ? "Relatório diário" : view === "pending" ? "Pendências" : "Liberações"));
+    if (view !== "releases") panel.append(schoolElement("p",formatDateBR(report.from) + " a " + formatDateBR(report.to),"muted"));
+    if (view === "report") {
+      panel.append(schoolElement("p",report.pending.length + " turno(s) para ajuste na última leitura."));
+      if (report.missing?.length) panel.append(schoolElement("p","Meses sem leitura: " + report.missing.map(monthLabel).join(", ") + ".","muted"));
+      const button = reportButton(panel,"Relatório e ajustes",openNativeReport);
+      button.id = "schoolHistoryReport";
+    }
+    if (view === "pending") {
+      const list = schoolElement("ul");
+      for (const item of report.pending) {
+        const released = record.releases?.[A.entryKey(item)];
+        list.append(schoolElement("li",formatDateBR(item.date) + " · " + globalThis.MonitoraCore.turns[item.turn]
+          + " · " + A.statuses[item.status] + (released ? " · Liberado para ajuste" : "")));
+      }
+      if (list.children.length) panel.append(list);
+      else panel.append(schoolElement("p","Nenhum turno para ajuste na última leitura.","muted"));
+    }
+    if (view === "releases") {
+      const list = schoolElement("ul");
+      for (const [key,appliedAt] of Object.entries(record.releases || {}).sort(([a],[b]) => b.localeCompare(a))) {
+        const [date,turn] = key.split("|");
+        const stamp = new Date(appliedAt);
+        if (!globalThis.MonitoraCore.turns[turn] || Number.isNaN(stamp.getTime())) continue;
+        list.append(schoolElement("li",formatDateBR(date) + " · " + globalThis.MonitoraCore.turns[turn]
+          + " · Registrado em " + stamp.toLocaleString("pt-BR",{dateStyle:"short",timeStyle:"short"})));
+      }
+      if (list.children.length) panel.append(list);
+      else panel.append(schoolElement("p","Nenhuma liberação registrada.","muted"));
+      const pending = report.pending.filter(item => !record.releases?.[A.entryKey(item)]);
+      if (pending.length) reportButton(panel,"Registrar liberação",() => nativeReportRelease(record,pending,closeNativeReport));
+    }
+  }
+  $("#schoolHistoryMonths").replaceChildren(panel);
 }
 
 function renderSchoolHistory() {
-  const header = $("#schoolHistoryHeader");
-  const container = $("#schoolHistoryMonths");
-  if (!header || !container) return;
+  renderSchoolDirectory();
   const schoolId = state.schoolHistoryId;
-  const meta = state.schools[schoolId];
-  $("#schoolHistoryReport").hidden = !meta || !state.nativeSnapshot?.schools?.[schoolId]?.report;
-  if (!schoolId || !meta) {
-    header.innerHTML = '<article class="card history-empty-card"><strong>Selecione uma escola</strong><span>Os calendários mensais aparecerão aqui.</span></article>';
-    container.innerHTML = "";
+  const school = state.schools[schoolId];
+  if (!school) return;
+  const title = schoolElement("h2",school.name || schoolId);
+  title.id = "schoolDetailTitle";
+  title.tabIndex = -1;
+  const readTime = new Date(state.nativeSnapshot?.schools?.[schoolId]?.lastScan?.time);
+  const source = Number.isNaN(readTime.getTime()) ? "Histórico de frequência"
+    : "Última leitura em " + readTime.toLocaleString("pt-BR",{dateStyle:"short",timeStyle:"short"}) + ".";
+  $("#schoolHistoryHeader").replaceChildren(title,schoolElement("p",source,"muted"));
+  const context = schoolReportContext();
+  $("#schoolHistoryCharge").disabled = !context?.report.pending.length;
+  $("#schoolHistoryImage").disabled = !context?.months.length;
+  $("#schoolHistorySql").disabled = !context?.report.pending.length || context.report.pending.some(item => !item.date.startsWith("2026-"));
+  for (const tab of $$("[data-school-panel]")) tab.setAttribute("aria-pressed",String(tab.dataset.schoolPanel === state.schoolHistoryPanel));
+  const months = Object.keys(state.schoolHistoryRecords).sort();
+  const calendar = state.schoolHistoryPanel === "calendar";
+  $("#schoolMonthBar").hidden = !calendar || !months.length;
+  if (!calendar) {
+    renderSchoolReportPanel(context);
     return;
   }
-
-  const expected = effectiveShiftsForSchool(schoolId, Object.values(state.schoolHistoryRecords)[0] || null);
-  const expectedText = expected.length ? expected.map(shift => SHIFT_LABELS[shift]).join(" · ") : "Nenhum turno definido";
-  const entries = Object.entries(state.schoolHistoryRecords).sort((a,b) => b[0].localeCompare(a[0]));
-  const totals = entries.reduce((acc,[month,record]) => {
-    const c = historyStatusCounts(schoolId, record, month);
-    acc.G += c.G; acc.R += c.R; acc.J += c.J;
-    return acc;
-  }, {G:0,R:0,J:0});
-
-  header.innerHTML = `<article class="card history-school-summary"><div class="history-school-main"><p class="eyebrow">Escola selecionada</p><h3>${escapeHtml(meta.name || schoolId)}</h3><div class="school-meta">${meta.area ? `<span class="meta-pill">${escapeHtml(meta.area)}</span>` : ""}${meta.city ? `<span class="meta-pill">${escapeHtml(meta.city)}</span>` : ""}${meta.inep ? `<span class="meta-pill">INEP ${escapeHtml(meta.inep)}</span>` : ""}<span class="meta-pill expected-shifts-pill">Esperados: ${escapeHtml(expectedText)}</span></div></div><div class="history-school-stats"><div><strong>${entries.length}</strong><small>meses</small></div><div><strong>${totals.G}</strong><small>freq.</small></div><div><strong>${totals.R}</strong><small>pend.</small></div><div><strong>${totals.J}</strong><small>just.</small></div></div></article>`;
-
-  if (!entries.length) {
-    container.innerHTML = '<article class="card history-empty-card"><strong>Sem histórico</strong><span>Não há meses gravados para esta escola.</span></article>';
+  if (!months.length) {
+    $("#schoolHistoryMonths").replaceChildren(schoolElement("p","Nenhum calendário encontrado para esta escola.","muted"));
     return;
   }
-
-  container.innerHTML = entries.map(([month, record]) => {
-    const shifts = historyShiftsForMonth(schoolId, record, month);
-    const counts = historyStatusCounts(schoolId, record, month);
-    const ndays = daysInMonth(month);
-    const monthMeta = state.nativeProjection?.months?.[month] || state.months[month] || {};
-    return `<article class="card school-history-month-card"><header class="history-month-head"><div><p class="eyebrow">${escapeHtml(String(monthMeta.lastSource||"").includes("companion") ? "Companion" : "Histórico")}</p><h3>${monthLabel(month)}</h3><span>${shifts.length ? shifts.map(shift => SHIFT_LABELS[shift]).join(" · ") : "Sem turnos esperados"}</span></div><div class="history-month-counts"><span><b>${counts.G}</b> frequência</span><span><b>${counts.R}</b> pendente</span><span><b>${counts.J}</b> justificada</span></div></header><div class="school-calendar history-school-calendar">${shifts.length ? renderHistoryCalendarHalf(schoolId, record, shifts, month, 1, Math.min(15,ndays)) + (ndays > 15 ? renderHistoryCalendarHalf(schoolId, record, shifts, month, 16, ndays) : "") : '<div class="empty-card">Sem turnos esperados.</div>'}</div><div class="history-edit-hint">Clique em um turno para editar · segure e arraste sobre pendências vermelhas para selecionar em massa.</div></article>`;
-  }).join("");
+  const month = months.includes(state.schoolHistoryMonth) ? state.schoolHistoryMonth : months.at(-1);
+  state.schoolHistoryMonth = month;
+  $("#schoolMonthHeading").textContent = monthLabel(month);
+  $("#schoolHistoryMonth").replaceChildren(...months.map(value => new Option(monthLabel(value),value)));
+  $("#schoolHistoryMonth").value = month;
+  $("#schoolMonthPrevious").disabled = month === months[0];
+  $("#schoolMonthNext").disabled = month === months.at(-1);
+  renderSchoolMonth(state.schoolHistoryRecords[month],month);
 }
+
+function moveSchoolMonth(offset) {
+  const months = Object.keys(state.schoolHistoryRecords).sort();
+  const next = months[months.indexOf(state.schoolHistoryMonth) + offset];
+  if (!next) return;
+  changeSchoolMonth(next);
+}
+
+function changeSchoolMonth(month) {
+  if (!Object.hasOwn(state.schoolHistoryRecords,month)) return;
+  state.schoolHistoryMonth = month;
+  state.schoolHistoryDay = null;
+  renderSchoolHistory();
+}
+
 
 async function loadSchoolHistory(schoolId = state.schoolHistoryId) {
   if (!schoolId || !db || !state.profile) { renderSchoolHistory(); return; }
   state.schoolHistoryId = schoolId;
-  renderSchoolHistorySelector();
+  renderSchoolDirectory();
   const requestId = ++state.schoolHistoryRequest;
   const container = $("#schoolHistoryMonths");
-  if (container) container.innerHTML = '<article class="card history-loading-card"><span class="history-loader"></span><strong>Carregando histórico...</strong></article>';
+  if (container && !Object.keys(state.schoolHistoryRecords).length) container.innerHTML = '<article class="card history-loading-card"><span class="history-loader"></span><strong>Carregando histórico...</strong></article>';
   const months = availableMonths().sort();
   try {
     const pairs = await Promise.all(months.map(async month => {
@@ -1537,10 +1712,13 @@ async function loadSchoolHistory(schoolId = state.schoolHistoryId) {
 }
 
 function openSchoolHistory(schoolId) {
-  if (!schoolId) return;
+  if (!state.schools[schoolId] || state.schools[schoolId].active === false) return;
+  resetSchoolHistory();
   state.schoolHistoryId = schoolId;
-  state.schoolHistoryRecords = {};
+  renderSchoolDirectory();
+  renderSchoolHistory();
   switchView("school");
+  $("#schoolDetailTitle")?.focus();
 }
 
 function switchView(view) {
@@ -1556,7 +1734,7 @@ function switchView(view) {
     setMonitorPerformanceMode(view === "monitor");
     if (view === "users") loadUserManagement();
     if (view === "assistant") refreshAssistantStatus();
-    if (view === "school") { renderSchoolHistorySelector(); if (state.schoolHistoryId) loadSchoolHistory(state.schoolHistoryId); }
+    if (view === "school") { renderSchoolDirectory(); if (state.schoolHistoryId) loadSchoolHistory(state.schoolHistoryId); }
     $("#sidebar").classList.remove("open");
     return;
   }
@@ -1564,7 +1742,7 @@ function switchView(view) {
   $$(".nav-button").forEach(btn => btn.classList.toggle("active", btn.dataset.view === view));
   $$(".view").forEach(panel => panel.classList.toggle("active", panel === next));
 
-  const labels = { monitor:"Acompanhamento", ops:"Operação & logs", school:"Escola", assistant:"Assistente", users:"Usuários" };
+  const labels = { monitor:"Acompanhamento", ops:"Operação & logs", school:"Escolas", assistant:"Assistente", users:"Usuários" };
   setMonitorPerformanceMode(view === "monitor");
   $("#workspaceTitle").textContent = labels[view] || "MFS";
   $("#sidebar").classList.remove("open");
@@ -1577,7 +1755,7 @@ function switchView(view) {
   if (view === "users") loadUserManagement();
   if (view === "assistant") refreshAssistantStatus();
   if (view === "ops") renderOpsCenter();
-  if (view === "school") { renderSchoolHistorySelector(); if (state.schoolHistoryId) loadSchoolHistory(state.schoolHistoryId); }
+  if (view === "school") { renderSchoolDirectory(); if (state.schoolHistoryId) loadSchoolHistory(state.schoolHistoryId); }
 }
 
 
@@ -1618,7 +1796,7 @@ function applyNativeSnapshot(model) {
   refreshNativeProjection();
   clearBulkSelection();
   renderMonthSelect();
-  renderSchoolHistorySelector();
+  renderSchoolDirectory();
   if (isNativeMonth(state.month) && state.unsubMonthRecords) {
     state.unsubMonthRecords();
     state.unsubMonthRecords = null;
@@ -1752,20 +1930,29 @@ function nativeReportImage(record,months,back) {
   const {body,actions} = nativeReportView("Imagem para WhatsApp",record.name);
   const canvas = document.createElement("canvas");
   const select = document.createElement("select");
-  select.setAttribute("aria-label","Meses da imagem");
-  select.append(new Option("Todos os meses",""));
+  const pending = globalThis.MonitoraAttendance.imageMonthsWithPending(months,record.report);
+  const scope = schoolElement("label","Meses da imagem","school-png-scope");
+  const pendingOption = new Option("Somente meses com pendências","meses-com-pendencias");
+  pendingOption.disabled = !pending.length;
+  select.append(new Option("Todos os meses",""),pendingOption);
   for (const month of months) select.append(new Option(monthLabel(month.month),month.month));
-  if (months.length === 1) select.hidden = true;
-  body.append(select,canvas);
-  const update = () => globalThis.MonitoraCalendarImage.render(canvas,record,
-    select.value ? months.filter(month=>month.month === select.value) : months);
-  select.onchange = update;
-  update();
+  scope.append(select);
+  body.append(scope);
+  if (!pending.length) body.append(schoolElement("p","Nenhum mês tem pendências no relatório selecionado.","muted"));
+  body.append(canvas);
   reportButton(actions,"Voltar",back);
-  reportButton(actions,"Baixar PNG",() => canvas.toBlob(blob => {
+  const download = reportButton(actions,"Baixar PNG",() => canvas.toBlob(blob => {
     if (!blob) return showToast("Não foi possível gerar a imagem.");
     downloadNativeFile(blob,"frequencia-" + record.id + "-" + (select.value || "periodo") + ".png");
   }),true);
+  const update = () => {
+    const chosen = select.value === "meses-com-pendencias" ? pending : select.value ? months.filter(month => month.month === select.value) : months;
+    canvas.hidden = !chosen.length;
+    download.disabled = !chosen.length;
+    if (chosen.length) globalThis.MonitoraCalendarImage.render(canvas,record,chosen);
+  };
+  select.onchange = update;
+  update();
 }
 
 function downloadNativeFile(blob,filename) {
@@ -1862,6 +2049,59 @@ function openNativeReport() {
   reportButton(actions,"Justificativas",() => Native.request("MFS_NATIVE_JUSTIFICATIONS",{schoolId}).catch(error => showToast(error.message)));
 }
 
+function bindSchoolExplorer() {
+  $("#schoolDirectorySearch").addEventListener("input",renderSchoolDirectory);
+  $("#schoolDirectoryCards").addEventListener("click",event => {
+    const card = event.target.closest("[data-school-history]");
+    if (card) openSchoolHistory(card.dataset.schoolHistory);
+  });
+  $("#returnToSchoolDirectory").addEventListener("click",() => {
+    clearBulkSelection();
+    resetSchoolHistory();
+    renderSchoolDirectory();
+    $("#schoolDirectorySearch").focus();
+  });
+  for (const tab of $$("[data-school-panel]")) tab.addEventListener("click",() => {
+    clearBulkSelection();
+    state.schoolHistoryPanel = tab.dataset.schoolPanel;
+    renderSchoolHistory();
+  });
+  $("#schoolHistoryMonth").addEventListener("change",event => changeSchoolMonth(event.target.value));
+  $("#schoolMonthPrevious").addEventListener("click",() => moveSchoolMonth(-1));
+  $("#schoolMonthNext").addEventListener("click",() => moveSchoolMonth(1));
+  $("#schoolHistoryCharge").addEventListener("click",() => {
+    const context = schoolReportContext();
+    if (context?.report.pending.length) nativeReportText("Cobrança para WhatsApp",context.record.name,
+      globalThis.MonitoraAttendance.reportCharge(context.record,context.report),closeNativeReport);
+  });
+  $("#schoolHistorySql").addEventListener("click",() => {
+    const context = schoolReportContext();
+    if (context?.report.pending.length) nativeReportText("SQL de ajuste",context.record.name,
+      globalThis.MonitoraAttendance.reportSQL(context.report),closeNativeReport);
+  });
+  $("#schoolHistoryImage").addEventListener("click",() => {
+    const context = schoolReportContext();
+    if (context?.months.length) nativeReportImage(context.record,context.months,closeNativeReport);
+  });
+  $("#schoolHistoryMonths").addEventListener("click",event => {
+    const day = event.target.closest("[data-school-day]");
+    if (day) {
+      const current = $("#schoolHistoryMonths [aria-pressed='true'][data-school-day]");
+      current?.setAttribute("aria-pressed","false");
+      current?.closest("td")?.classList.remove("is-selected");
+      day.setAttribute("aria-pressed","true");
+      day.closest("td").classList.add("is-selected");
+      state.schoolHistoryDay = day.dataset.schoolDay;
+      renderSchoolDay(state.schoolHistoryRecords[state.schoolHistoryMonth],state.schoolHistoryDay);
+      return;
+    }
+    const shift = event.target.closest("[data-edit-status]");
+    if (shift && Date.now() >= state.suppressStatusClickUntil) {
+      openStatusEditor(shift.dataset.schoolId,shift.dataset.day,shift.dataset.shift,shift.dataset.month);
+    }
+  });
+}
+
 function bindEvents() {
   $("#syncMonitoraButton")?.addEventListener("click",openSyncModal);
   $("#closeSyncModal")?.addEventListener("click",closeSyncModal);
@@ -1873,16 +2113,17 @@ function bindEvents() {
   $("#pendingLogoutButton")?.addEventListener("click",()=>firebaseSignOut(auth));
   $("#userMenuButton")?.addEventListener("click",()=>{ if(confirm("Deseja sair do MFS?")) firebaseSignOut(auth); });
   $("#menuToggle")?.addEventListener("click",()=>$("#sidebar").classList.toggle("open"));
-  $$(".nav-button").forEach(button=>button.addEventListener("click",()=>switchView(button.dataset.view)));
+  $$(".nav-button").forEach(button=>button.addEventListener("click",()=>{
+    if (button.dataset.view === "school") resetSchoolHistory();
+    switchView(button.dataset.view);
+  }));
   $$('[data-go-view]').forEach(button=>button.addEventListener('click',()=>switchView(button.dataset.goView)));
   $("#monthSelect")?.addEventListener("change",event=>{state.month=event.target.value;subscribeMonthRecords(state.month);});
-  $("#schoolHistorySelect")?.addEventListener("change",event=>{ state.schoolHistoryId=event.target.value; state.schoolHistoryRecords={}; loadSchoolHistory(state.schoolHistoryId); });
+  bindSchoolExplorer();
   $("#refreshSchoolHistory")?.addEventListener("click",()=>loadSchoolHistory(state.schoolHistoryId));
   $("#schoolHistoryProfile")?.addEventListener("click",()=>{ if(state.schoolHistoryId) openSchoolProfile(state.schoolHistoryId); });
-  $("#schoolHistoryReport")?.addEventListener("click",openNativeReport);
   $("#closeNativeReport")?.addEventListener("click",closeNativeReport);
   $("#nativeReportModal")?.addEventListener("click",event=>{ if(event.target.id === "nativeReportModal") closeNativeReport(); });
-  $("#schoolHistoryMonths")?.addEventListener("click",event=>{const button=event.target.closest("[data-edit-status]");if(button){if(Date.now()<state.suppressStatusClickUntil)return;openStatusEditor(button.dataset.schoolId,button.dataset.day,button.dataset.shift,button.dataset.month||state.month);}});
   $("#schoolHistoryMonths")?.addEventListener("pointerdown",event=>{const button=event.target.closest('.status-chip[data-status-char="R"]');if(button)beginPendingDrag(event,button);});
   $("#schoolHistoryMonths")?.addEventListener("pointerover",event=>{const button=event.target.closest('.status-chip[data-status-char="R"]');if(button)movePendingDrag(button);});
   $("#schoolSearch")?.addEventListener("input",event=>{

@@ -19,6 +19,7 @@
   let cancelled = false;
   let releaseRequest = null;
   let imageRequest = null;
+  const pendingImageScope = "meses-com-pendencias";
   let canWrite = true;
 
   function element(tag, content, className) {
@@ -504,10 +505,10 @@
   };
   function renderImage() {
     const choice = $("image-choice").value;
-    const {school,months} = imageRequest;
-    const shown = choice ? months.filter(entry => entry.month === choice) : months;
+    const {school,months,pendingMonths} = imageRequest;
+    const shown = choice === pendingImageScope ? pendingMonths : choice ? months.filter(entry => entry.month === choice) : months;
     globalThis.MonitoraCalendarImage.render($("image-canvas"),school,shown);
-    $("image-status").textContent = "";
+    $("image-status").textContent = pendingMonths.length ? "" : "O relatório não tem meses com pendências.";
   }
   function shareMonths(record) {
     if (!record) return [];
@@ -520,11 +521,14 @@
       const record = summary(school.id).record;
       const months = shareMonths(record);
       if (!months.length) throw new Error("Não há registros de frequência para incluir na imagem.");
-      imageRequest = {school,months};
+      const pendingMonths = A.imageMonthsWithPending(months,record?.report);
+      imageRequest = {school,months,pendingMonths};
       const options = months.map(({month}) => new Option(formatMonth(month),month));
       if (months.length > 1) options.unshift(new Option("Todos os meses",""));
+      const pendingOption = new Option("Somente meses com pendências",pendingImageScope);
+      pendingOption.disabled = !pendingMonths.length;
+      options.push(pendingOption);
       $("image-choice").replaceChildren(...options);
-      $("image-choice").disabled = months.length === 1;
       renderImage();
       $("image-dialog").showModal();
     } catch (error) { actionError(error); }

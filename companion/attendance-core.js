@@ -213,6 +213,13 @@
     return [...months.values()];
   }
 
+  function imageMonthsWithPending(months, report) {
+    const pendingMonths = new Set((report?.pending || [])
+      .filter(row => pending(row.status))
+      .map(row => row.date.slice(0,7)));
+    return months.filter(({month}) => pendingMonths.has(month));
+  }
+
   function recordRelease(record, selected, time) {
     const releases = {...record.releases};
     for (const row of selectedRows(selected)) {
@@ -248,7 +255,7 @@
   }
 
   const api = {origin, statuses, pending, formatDate, entryKey, schoolId, schoolQueue, reconcileRoster, period, days, monthGrid, markerStatus,
-    mergeScan, calendar, dailyReport, reportCharge, reportSQL, imageMonths, recordRelease, scanSchools};
+    mergeScan, calendar, dailyReport, reportCharge, reportSQL, imageMonths, imageMonthsWithPending, recordRelease, scanSchools};
   globalThis.MonitoraAttendance = api;
   if (typeof module !== "undefined") module.exports = api;
 })();

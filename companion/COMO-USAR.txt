@@ -1,4 +1,4 @@
-MFS COMPANION — MONITORA | versão 0.6.2
+MFS COMPANION — MONITORA | versão 0.6.3
 
 INSTALAÇÃO NO OPERA GX
 1. Pare qualquer lote ou consulta em andamento.
@@ -30,9 +30,9 @@ CONSULTA E COBRANÇA
 6. Ao consultar novamente, a extensão registra a regularização quando o
    indicador reaparece verde-turquesa. Observações anteriores continuam disponíveis
    se o indicador não reaparecer ou mudar para uma situação desconhecida.
-7. Em Imagem do calendário, escolha um mês ou Todos os meses e baixe o PNG
-   para anexar no WhatsApp. A imagem identifica os turnos pendentes e os
-   que já têm uma liberação confirmada no histórico da escola. As letras P
+7. Em Imagem do calendário, escolha um mês, Todos os meses ou Somente meses
+   com pendências. Baixe o PNG para anexar no WhatsApp. A imagem identifica
+   os turnos pendentes e as liberações confirmadas no histórico. As letras P
    e L ficam no canto do dia. Os turnos com frequência confirmada têm verde.
 8. Em Opções do MFS Companion, clique em Abrir MFS Mobi. Na interface do
    próprio MFS, use Sync Monitora para consultar a frequência e atualizar

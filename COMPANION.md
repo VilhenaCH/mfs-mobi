@@ -1,4 +1,4 @@
-# MFS Companion 0.6.2
+# MFS Companion 0.6.3
 
 O Companion se conecta ao painel do [MFS Mobi no GitHub Pages](https://vilhenach.github.io/mfs-mobi/). A interface do MFS usa os próprios calendários, indicadores e relatórios. A consulta do Monitora é feita pela extensão.
 
