@@ -1,0 +1,25 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>MFS Companion</title>
+  <link rel="stylesheet" href="attendance.css">
+  <script defer src="mfs-portal-core.js"></script>
+  <script defer src="companion-hub.js"></script>
+</head>
+<body>
+  <main class="companion-settings">
+    <h1>MFS Companion</h1>
+    <p class="note" id="portal-url"></p>
+    <div class="actions">
+      <button id="open-portal" type="button" class="primary">Abrir MFS Mobi</button>
+      <a href="attendance.html" target="_blank" rel="noopener">Abrir frequência na extensão</a>
+    </div>
+    <hr>
+    <label for="companion-id">ID do Companion</label>
+    <input id="companion-id" type="text" readonly>
+    <p id="settings-status" role="status"></p>
+  </main>
+</body>
+</html>

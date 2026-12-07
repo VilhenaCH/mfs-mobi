@@ -1,0 +1,23 @@
+{
+  "manifest_version": 3,
+  "name": "MFS Companion — Monitora",
+  "version": "0.6.1",
+  "description": "Consulta o Monitora, atualiza as escolas do MFS Mobi e reúne frequência, cobranças e liberações.",
+  "permissions": ["storage"],
+  "host_permissions": ["https://monitora.mobieduca.me/*"],
+  "action": {"default_title": "Abrir MFS Companion"},
+  "options_ui": {"page": "companion-hub.html", "open_in_tab": true},
+  "background": {"service_worker": "background.js"},
+  "externally_connectable": {
+    "matches": ["https://vilhenach.github.io/*"]
+  },
+  "web_accessible_resources": [{
+    "resources": ["attendance.html"],
+    "matches": ["https://vilhenach.github.io/*"]
+  }],
+  "content_scripts": [{
+    "matches": ["https://monitora.mobieduca.me/*"],
+    "js": ["core.js", "content.js", "attendance-core.js", "attendance-reader.js"],
+    "run_at": "document_idle"
+  }]
+}

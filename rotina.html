@@ -1,0 +1,177 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="robots" content="noindex,nofollow,noarchive">
+  <title>Rotina e cadastros · MFS Mobi</title>
+  <link href="favicon.svg" rel="icon" type="image/svg+xml">
+  <link href="rotina.css" rel="stylesheet">
+</head>
+<body>
+  <header class="top">
+    <div class="wrap top-row">
+      <a class="brand" href="./index.html">MFS Mobi</a>
+      <nav aria-label="Área do MFS">
+        <a href="./index.html">Frequência</a>
+        <a href="./rotina.html" aria-current="page">Rotina e cadastros</a>
+      </nav>
+    </div>
+  </header>
+  <main class="wrap">
+    <section class="gate" id="configGate" hidden>
+      <h1>Conecte o Firebase</h1>
+      <p id="configMessage">Configure o arquivo <code>firebase-config.js</code> para abrir a rotina e os cadastros.</p>
+      <button id="retryConfig" type="button" hidden>Tentar novamente</button>
+    </section>
+    <section class="gate" id="loadingGate" aria-live="polite">
+      <h1>Rotina e cadastros</h1>
+      <p>Verificando o acesso ao MFS.</p>
+    </section>
+    <section class="gate" id="loginGate" hidden>
+      <h1>Rotina e cadastros</h1>
+      <p>Entre com sua conta Google. O acesso depende de aprovação no MFS.</p>
+      <button class="primary" id="googleLoginButton" type="button">Entrar com Google</button>
+    </section>
+    <section class="gate" id="pendingGate" hidden>
+      <h1>Aguardando aprovação</h1>
+      <p>Sua conta foi autenticada. Um administrador precisa aprovar o acesso.</p>
+      <p><strong id="pendingUserName"></strong><br><span id="pendingUserEmail"></span><br><code id="pendingUserUid"></code></p>
+      <button id="pendingLogoutButton" type="button">Sair</button>
+    </section>
+
+    <div id="appShell" hidden>
+      <div class="account">
+        <div>
+          <strong id="userName"></strong>
+          <span id="userRole" class="muted"></span>
+        </div>
+        <button id="userMenuButton" type="button">Sair</button>
+      </div>
+      <nav class="tabs" aria-label="Rotina e cadastros">
+        <button aria-pressed="true" data-view="assistant" type="button">Minha rotina</button>
+        <button aria-pressed="false" data-view="directory" type="button">Cadastros e contatos</button>
+        <button class="admin-only" aria-pressed="false" data-view="users" type="button" hidden>Usuários</button>
+      </nav>
+
+      <section id="view-assistant" data-view-panel="assistant">
+        <div class="section-head">
+          <div>
+            <h1 id="assistantGreeting">Minha rotina</h1>
+            <p id="assistantNextText" class="muted"></p>
+          </div>
+          <div class="clock">
+            <strong id="assistantClockTime"></strong>
+            <span id="assistantClockDate" class="muted"></span>
+          </div>
+        </div>
+        <div class="grid">
+          <section class="card">
+            <h2>Expediente</h2>
+            <div class="routine-timeline" id="routineTimeline"></div>
+          </section>
+          <section class="card">
+            <h2>Lembrete de água</h2>
+            <p id="waterStatusText" class="muted"></p>
+            <div class="actions">
+              <select id="waterIntervalSelect" aria-label="Intervalo do lembrete">
+                <option value="60">A cada 60 min</option>
+                <option value="90">A cada 90 min</option>
+                <option value="120">A cada 120 min</option>
+              </select>
+              <button class="primary" id="waterDoneButton" type="button">Bebi água agora</button>
+            </div>
+            <button id="notificationButton" type="button">Ativar notificações</button>
+            <p class="muted">Os alertas funcionam enquanto esta página estiver aberta.</p>
+          </section>
+          <section class="card">
+            <div class="section-head"><h2>Minhas tarefas</h2><span id="taskCount" class="muted"></span></div>
+            <form id="taskForm">
+              <label class="full">Tarefa<input id="taskTitleInput" required maxlength="240"></label>
+              <label>Data<input id="taskDateInput" type="date"></label>
+              <label>Horário<input id="taskTimeInput" type="time"></label>
+              <button class="primary" id="addTaskButton" type="submit">Adicionar tarefa</button>
+            </form>
+            <div id="taskList"></div>
+          </section>
+          <section class="card">
+            <h2>Eventos de hoje e amanhã</h2>
+            <div id="calendarAlerts"></div>
+            <form id="eventForm" class="admin-only" hidden>
+              <label class="full">Evento<input id="eventTitleInput" required maxlength="240"></label>
+              <label>Data<input id="eventDateInput" type="date" required></label>
+              <label>Horário<input id="eventTimeInput" type="time"></label>
+              <button id="addEventButton" type="submit">Adicionar evento</button>
+            </form>
+          </section>
+        </div>
+      </section>
+
+      <section id="view-directory" data-view-panel="directory" hidden>
+        <div class="section-head">
+          <div>
+            <h1>Cadastros e contatos</h1>
+            <p class="muted">Diretório compartilhado de escolas do Firebase.</p>
+          </div>
+          <label>Buscar escola<input type="search" id="directorySearch" placeholder="Nome, cidade ou INEP"></label>
+        </div>
+        <p id="directoryStatus" class="muted" aria-live="polite"></p>
+        <ul id="directoryList" class="grid directory"></ul>
+      </section>
+
+      <section id="view-users" data-view-panel="users" hidden>
+        <div class="section-head">
+          <h1>Usuários e acessos</h1>
+          <button id="refreshUsers" type="button">Atualizar</button>
+        </div>
+        <div class="grid">
+          <section class="card"><h2>Solicitações <span id="requestCount" class="muted"></span></h2><div id="accessRequestList"></div></section>
+          <section class="card"><h2>Equipe autorizada</h2><div id="authorizedUserList"></div></section>
+        </div>
+      </section>
+    </div>
+  </main>
+
+  <dialog id="schoolProfileModal" aria-labelledby="profileSchoolName">
+    <header class="section-head">
+      <div><h2 id="profileSchoolName"></h2><p id="profileSchoolMeta" class="muted"></p></div>
+      <button id="closeSchoolProfile" type="button">Fechar</button>
+    </header>
+    <nav class="tabs" aria-label="Perfil da escola">
+      <button aria-pressed="true" data-profile-tab="contacts" type="button">Contatos</button>
+      <button aria-pressed="false" data-profile-tab="access" type="button">Acessos</button>
+      <button aria-pressed="false" data-profile-tab="remote" type="button">Remoto e notas</button>
+    </nav>
+    <section data-profile-panel="contacts">
+      <div class="form-grid">
+        <label>Diretor(a)<input id="profileDirectorName"></label>
+        <div><label>WhatsApp da direção<input id="profileDirectorPhone" type="tel"></label><button id="directorWhatsappButton" type="button">Abrir WhatsApp da direção</button></div>
+        <label>Operador(a) Mobi<input id="profileOperatorName"></label>
+        <div><label>WhatsApp do operador<input id="profileOperatorPhone" type="tel"></label><button id="operatorWhatsappButton" type="button">Abrir WhatsApp do operador</button></div>
+      </div>
+    </section>
+    <section data-profile-panel="access" hidden>
+      <div class="section-head">
+        <strong id="vaultStatusText">Cofre bloqueado</strong>
+        <button id="unlockVaultButton" type="button">Desbloquear cofre</button>
+      </div>
+      <p class="muted">As senhas são criptografadas antes de serem gravadas no Firebase.</p>
+      <div id="credentialList"></div>
+      <button id="addCredentialButton" type="button">Adicionar plataforma</button>
+    </section>
+    <section data-profile-panel="remote" hidden>
+      <label>ID ou endereço AnyDesk<input id="profileAnyDesk"></label>
+      <button id="copyAnyDeskButton" type="button">Copiar AnyDesk</button>
+      <label class="wide">Observações<textarea id="profileNotes" rows="5"></textarea></label>
+    </section>
+    <p id="profileFeedback" class="muted" role="status"></p>
+    <div class="actions footer">
+      <button id="cancelSchoolProfile" type="button">Cancelar</button>
+      <button id="saveSchoolProfile" class="primary" type="button">Salvar perfil</button>
+    </div>
+  </dialog>
+  <div id="toast" class="toast" role="status" aria-live="polite"></div>
+  <script src="firebase-config.js"></script>
+  <script src="rotina.js" type="module"></script>
+</body>
+</html>
