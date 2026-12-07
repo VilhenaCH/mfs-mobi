@@ -1,0 +1,1753 @@
+import { initializeApp } from "https://www.gstatic.com/firebasejs/12.19.0/firebase-app.js";
+import {
+  getAuth,
+  GoogleAuthProvider,
+  signInWithPopup,
+  signOut as firebaseSignOut,
+  onAuthStateChanged,
+  setPersistence,
+  browserSessionPersistence,
+  browserLocalPersistence
+} from "https://www.gstatic.com/firebasejs/12.19.0/firebase-auth.js";
+import {
+  getFirestore,
+  doc,
+  collection,
+  getDoc,
+  getDocs,
+  setDoc,
+  updateDoc,
+  deleteDoc,
+  addDoc,
+  onSnapshot,
+  writeBatch,
+  serverTimestamp,
+  deleteField
+} from "https://www.gstatic.com/firebasejs/12.19.0/firebase-firestore.js";
+import {
+  initializeAppCheck,
+  ReCaptchaEnterpriseProvider
+} from "https://www.gstatic.com/firebasejs/12.19.0/firebase-app-check.js";
+
+const CONFIG = window.MFS_FIREBASE_CONFIG || {};
+const FIREBASE = CONFIG.firebase || {};
+
+const SHIFT_LABELS = { manha: "Manhã", tarde: "Tarde", noite: "Noite", integral: "Integral" };
+const SHIFT_CODES = { M: "manha", T: "tarde", N: "noite", I: "integral" };
+const SHIFT_ORDER = ["manha", "tarde", "noite", "integral"];
+const EXPECTED_ROSTER_VERSION = 2;
+const STATUS_INFO = {
+  G: { key: "enviada", label: "Com frequência", cls: "sent", short: "OK" },
+  R: { key: "pendente", label: "Pendente", cls: "pending", short: "!" },
+  J: { key: "justificada", label: "Justificada", cls: "justified", short: "J" },
+  X: { key: "nao_letivo", label: "Não letivo", cls: "no-school", short: "–" },
+  ".": { key: "sem_registro", label: "Sem registro", cls: "blank", short: "" },
+  "?": { key: "desconhecido", label: "Desconhecido", cls: "blank", short: "?" }
+};
+const STATUS_CHAR = { enviada: "G", pendente: "R", justificada: "J", nao_letivo: "X", sem_registro: "." };
+const MONTH_NAMES = ["Janeiro","Fevereiro","Março","Abril","Maio","Junho","Julho","Agosto","Setembro","Outubro","Novembro","Dezembro"];
+
+const state = {
+  user: null,
+  profile: null,
+  schools: {},
+  months: {},
+  records: {},
+  month: localISODate().slice(0, 7),
+  search: "",
+  shift: "TODOS",
+  status: "TODOS",
+  preview: null,
+  dailyPreview: null,
+  chargeGroups: [],
+  chargeView: sessionStorage.getItem("mfs-charge-view") || "cards",
+  opsDate: localISODate(),
+  opsShift: "TODOS",
+  opsChargeView: sessionStorage.getItem("mfs-ops-charge-view") || "cards",
+  opsChargeGroups: [],
+  syncRuns: [],
+  editor: null,
+  bulkSelection: new Map(),
+  dragSelection: null,
+  suppressStatusClickUntil: 0,
+  schoolProfileId: null,
+  schoolProfileData: null,
+  schoolHistoryId: null,
+  schoolHistoryRecords: {},
+  schoolHistoryRequest: 0,
+  schoolCredentials: [],
+  vaultPassphrase: null,
+  assistantSettings: { waterIntervalMinutes: 90, lastWaterAt: null },
+  tasks: {},
+  assistantEvents: {},
+  assistantOps: null,
+  unsubTasks: null,
+  unsubAssistantSettings: null,
+  unsubAssistantEvents: null,
+  clockTimer: null,
+  assistantRefreshTimer: null,
+  alertTimer: null,
+  dayWatchTimer: null,
+  autoPendingBusy: false,
+  lastAutoPendingDate: null,
+  lastAutoPendingSchoolCount: 0,
+  autoPendingDebounce: null,
+  unsubSchools: null,
+  unsubMonths: null,
+  unsubMonthRecords: null
+};
+
+let app = null;
+let auth = null;
+let db = null;
+let toastTimer = null;
+let companionSyncPreview = null;
+let companionApplyChain = Promise.resolve();
+const companionProcessedChunks = new Map();
+let calendarObserver = null;
+let monitorRenderTimer = null;
+let monitorSearchTimer = null;
+const VIRTUAL_CALENDAR_MARGIN = "600px 0px 800px 0px";
+
+const $ = (sel, root = document) => root.querySelector(sel);
+const $$ = (sel, root = document) => [...root.querySelectorAll(sel)];
+
+function configured() {
+  const required = ["apiKey","authDomain","projectId","appId"];
+  return required.every(key => FIREBASE[key] && !String(FIREBASE[key]).includes("COLE_AQUI"));
+}
+
+function normalizeText(value) {
+  return String(value || "")
+    .normalize("NFD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .toLowerCase()
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
+function escapeHtml(value) {
+  return String(value ?? "").replace(/[&<>'"]/g, c => ({
+    "&":"&amp;", "<":"&lt;", ">":"&gt;", "'":"&#39;", '"':"&quot;"
+  }[c]));
+}
+
+function clone(value) {
+  return JSON.parse(JSON.stringify(value));
+}
+
+function showOnlyGate(gateId) {
+  ["configGate","loginGate","pendingGate"].forEach(id => { const el = $("#" + id); if (el) el.hidden = id !== gateId; });
+  if ($("#appShell")) $("#appShell").hidden = true;
+}
+
+function showApp() {
+  ["configGate","loginGate","pendingGate"].forEach(id => { const el = $("#" + id); if (el) el.hidden = true; });
+  $("#appShell").hidden = false;
+}
+
+function showToast(message) {
+  const toast = $("#toast");
+  if (!toast) return;
+  toast.textContent = message;
+  toast.classList.add("show");
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => toast.classList.remove("show"), 3000);
+}
+
+
+let activeSelectPortal = null;
+let selectPortalFrame = 0;
+
+function restoreSelectMenu(wrapper) {
+  if (!wrapper) return;
+  const menu = wrapper._mfsMenu;
+  const trigger = wrapper._mfsTrigger;
+  if (!menu) return;
+
+  menu.classList.remove("portal-open", "portal-above");
+  menu.removeAttribute("style");
+  if (menu.parentNode !== wrapper) wrapper.appendChild(menu);
+  trigger?.setAttribute("aria-expanded", "false");
+  wrapper.classList.remove("open");
+
+  if (activeSelectPortal === wrapper) activeSelectPortal = null;
+}
+
+function closeCustomSelects(except = null) {
+  $$(".mfs-select.open").forEach(wrapper => {
+    if (wrapper !== except) restoreSelectMenu(wrapper);
+  });
+}
+
+function positionSelectPortal(wrapper) {
+  if (!wrapper || !wrapper.classList.contains("open")) return;
+
+  const trigger = wrapper._mfsTrigger;
+  const menu = wrapper._mfsMenu;
+  if (!trigger || !menu) return;
+
+  const rect = trigger.getBoundingClientRect();
+  const vw = window.innerWidth;
+  const vh = window.innerHeight;
+
+  if (rect.bottom < -8 || rect.top > vh + 8) {
+    restoreSelectMenu(wrapper);
+    return;
+  }
+
+  if (vw <= 720) {
+    menu.style.position = "fixed";
+    menu.style.left = "12px";
+    menu.style.right = "12px";
+    menu.style.top = "auto";
+    menu.style.bottom = "12px";
+    menu.style.width = "auto";
+    menu.style.maxHeight = "min(52vh, 360px)";
+    menu.classList.remove("portal-above");
+    return;
+  }
+
+  const margin = 10;
+  const gap = 6;
+  const width = Math.min(Math.max(rect.width, 150), vw - margin * 2);
+  let left = rect.left;
+  if (left + width > vw - margin) left = vw - margin - width;
+  left = Math.max(margin, left);
+
+  const spaceBelow = vh - rect.bottom - gap - margin;
+  const spaceAbove = rect.top - gap - margin;
+  const openAbove = spaceBelow < 180 && spaceAbove > spaceBelow;
+  const available = Math.max(110, openAbove ? spaceAbove : spaceBelow);
+
+  menu.style.position = "fixed";
+  menu.style.left = `${Math.round(left)}px`;
+  menu.style.right = "auto";
+  menu.style.width = `${Math.round(width)}px`;
+  menu.style.maxHeight = `${Math.min(300, Math.floor(available))}px`;
+
+  if (openAbove) {
+    menu.style.top = "auto";
+    menu.style.bottom = `${Math.round(vh - rect.top + gap)}px`;
+    menu.classList.add("portal-above");
+  } else {
+    menu.style.top = `${Math.round(rect.bottom + gap)}px`;
+    menu.style.bottom = "auto";
+    menu.classList.remove("portal-above");
+  }
+}
+
+function scheduleSelectPortalPosition() {
+  if (!activeSelectPortal) return;
+  cancelAnimationFrame(selectPortalFrame);
+  selectPortalFrame = requestAnimationFrame(() => positionSelectPortal(activeSelectPortal));
+}
+
+function openSelectPortal(wrapper) {
+  if (!wrapper || wrapper.classList.contains("disabled")) return;
+  closeCustomSelects(wrapper);
+
+  const menu = wrapper._mfsMenu;
+  const trigger = wrapper._mfsTrigger;
+  if (!menu || !trigger) return;
+
+  wrapper.classList.add("open");
+  trigger.setAttribute("aria-expanded", "true");
+  document.body.appendChild(menu);
+  menu.classList.add("portal-open");
+  activeSelectPortal = wrapper;
+  positionSelectPortal(wrapper);
+}
+
+function enhanceSelect(select) {
+  if (!select || select.multiple) return;
+
+  // Selects já inicializados não devem ser reconstruídos automaticamente.
+  // A atualização explícita é feita por syncCustomSelect() quando necessário.
+  if (select.dataset.mfsSelect === "1") return;
+
+  select.dataset.mfsSelect = "1";
+  const wrapper = document.createElement("div");
+  wrapper.className = "mfs-select";
+  select.parentNode.insertBefore(wrapper, select);
+  wrapper.appendChild(select);
+  select.classList.add("mfs-native-select");
+
+  const trigger = document.createElement("button");
+  trigger.type = "button";
+  trigger.className = "mfs-select-trigger";
+  trigger.setAttribute("aria-haspopup", "listbox");
+  trigger.setAttribute("aria-expanded", "false");
+  trigger.innerHTML = '<span class="mfs-select-value"></span><span class="mfs-select-chevron">⌄</span>';
+
+  const menu = document.createElement("div");
+  menu.className = "mfs-select-menu mfs-select-portal";
+  menu.setAttribute("role", "listbox");
+
+  wrapper.append(trigger, menu);
+  wrapper._mfsMenu = menu;
+  wrapper._mfsTrigger = trigger;
+
+  let lastMenuSignature = "";
+
+  const refresh = () => {
+    const selected = select.options[select.selectedIndex] || select.options[0];
+    trigger.querySelector(".mfs-select-value").textContent = selected?.textContent?.trim() || "Selecionar";
+    trigger.disabled = select.disabled;
+    wrapper.classList.toggle("disabled", select.disabled);
+
+    // Só reconstrói as opções quando alguma opção realmente mudou.
+    // Isso evita churn de DOM e mantém o elemento clicado estável entre pointerdown/click.
+    const signature = [...select.options].map(option => [
+      option.value,
+      option.textContent.trim(),
+      option.selected ? "1" : "0",
+      option.disabled ? "1" : "0"
+    ].join("\u0001")).join("\u0002");
+
+    if (signature === lastMenuSignature) return;
+    lastMenuSignature = signature;
+
+    menu.innerHTML = [...select.options].map(option => `
+      <button type="button" class="mfs-select-option ${option.selected ? "selected" : ""}" role="option"
+        data-value="${escapeHtml(option.value)}" aria-selected="${option.selected ? "true" : "false"}" ${option.disabled ? "disabled" : ""}>
+        <span>${escapeHtml(option.textContent.trim())}</span>${option.selected ? '<i>✓</i>' : ''}
+      </button>`).join("");
+  };
+
+  select._mfsRefresh = refresh;
+  refresh();
+
+  trigger.addEventListener("click", event => {
+    event.stopPropagation();
+    if (select.disabled) return;
+    if (wrapper.classList.contains("open")) restoreSelectMenu(wrapper);
+    else openSelectPortal(wrapper);
+  });
+
+  menu.addEventListener("click", event => {
+    event.stopPropagation();
+    const optionButton = event.target.closest(".mfs-select-option");
+    if (!optionButton || optionButton.disabled) return;
+    const nextValue = optionButton.dataset.value;
+    if (select.value !== nextValue) {
+      select.value = nextValue;
+      select.dispatchEvent(new Event("change", { bubbles: true }));
+    } else {
+      syncCustomSelect(select);
+    }
+    if (wrapper.isConnected) restoreSelectMenu(wrapper);
+  });
+
+  select.addEventListener("change", refresh);
+}
+
+function enhanceAllSelects(root = document) {
+  $$("select", root).forEach(enhanceSelect);
+}
+
+function syncCustomSelect(select) {
+  select?._mfsRefresh?.();
+}
+
+function initCustomSelectSystem() {
+  // Inicializa apenas os selects já existentes. Selects criados dinamicamente
+  // são inicializados explicitamente pelo componente que os criou.
+  // NÃO observar o body inteiro: isso causava um loop de MutationObserver ->
+  // refresh -> innerHTML -> MutationObserver, travando a interface e invalidando cliques.
+  enhanceAllSelects();
+
+  document.addEventListener("click", event => {
+    if (event.target.closest(".mfs-select-menu")) return;
+    closeCustomSelects();
+  });
+
+  document.addEventListener("keydown", event => {
+    if (event.key === "Escape") closeCustomSelects();
+  });
+
+  window.addEventListener("resize", scheduleSelectPortalPosition, { passive: true });
+  window.addEventListener("scroll", scheduleSelectPortalPosition, { passive: true, capture: true });
+}
+
+function initMotionInteractions() {
+  document.addEventListener("pointerdown", event => {
+    const target = event.target.closest(".button,.mini-button,.quick-action,.view-switch-button,.assistant-top-button,.google-login-button");
+    if (!target || target.disabled) return;
+    const rect = target.getBoundingClientRect();
+    const ripple = document.createElement("span");
+    ripple.className = "mfs-ripple";
+    ripple.style.left = `${event.clientX - rect.left}px`;
+    ripple.style.top = `${event.clientY - rect.top}px`;
+    target.appendChild(ripple);
+    ripple.addEventListener("animationend", () => ripple.remove(), { once: true });
+  });
+}
+
+function statusBadgeHtml(char, compact = false) {
+  const info = STATUS_INFO[char] || STATUS_INFO["?"];
+  return `<span class="transition-status ${info.cls} ${compact ? "compact" : ""}">${escapeHtml(info.label)}</span>`;
+}
+
+function changeBadgeHtml(before, after) {
+  const same = before === after;
+  return `<span class="transition-change ${same ? "same" : "changed"}">${same ? "Sem mudança" : "Atualiza"}</span>`;
+}
+
+function localISODate(date = new Date()) {
+  const y = date.getFullYear();
+  const m = String(date.getMonth() + 1).padStart(2, "0");
+  const d = String(date.getDate()).padStart(2, "0");
+  return `${y}-${m}-${d}`;
+}
+
+function formatDateBR(value) {
+  const [y,m,d] = String(value || "").split("-");
+  return y && m && d ? `${d}/${m}/${y}` : value;
+}
+
+function monthLabel(month) {
+  const [year, mo] = month.split("-").map(Number);
+  return `${MONTH_NAMES[mo - 1] || mo} de ${year}`;
+}
+
+function daysInMonth(month) {
+  const [year, mo] = month.split("-").map(Number);
+  return new Date(year, mo, 0).getDate();
+}
+
+function recordShifts(record) {
+  return SHIFT_ORDER.filter(shift => record?.s?.[shift]);
+}
+
+function normalizeShiftList(list) {
+  const values = Array.isArray(list) ? list : [];
+  return SHIFT_ORDER.filter(shift => values.includes(shift));
+}
+
+function effectiveShiftsForSchool(schoolId, record = null) {
+  const meta = state.schools[schoolId] || {};
+  // Quando o Companion já calibrou a escola, inclusive uma lista vazia é intencional.
+  if (meta.expectedShiftSource === "companion" && Array.isArray(meta.expectedShifts)) {
+    return normalizeShiftList(meta.expectedShifts);
+  }
+  // Compatibilidade temporária com bases anteriores até a primeira sincronização Companion.
+  if (Array.isArray(meta.expectedShifts) && meta.expectedShifts.length) return normalizeShiftList(meta.expectedShifts);
+  if (Array.isArray(meta.shifts) && meta.shifts.length) return normalizeShiftList(meta.shifts);
+  return recordShifts(record || state.records[schoolId]);
+}
+
+function expectedShiftSeed(schoolId, record = null) {
+  return effectiveShiftsForSchool(schoolId, record);
+}
+
+function expectedShiftLabelList(schoolId, record = null) {
+  return effectiveShiftsForSchool(schoolId, record).map(shift => SHIFT_LABELS[shift] || shift);
+}
+
+function statusChar(record, shift, day) {
+  const str = record?.s?.[shift] || "";
+  return str[day - 1] || ".";
+}
+
+function setStatusChar(record, shift, day, char, month) {
+  const ndays = daysInMonth(month);
+  record.s ||= {};
+  let str = String(record.s[shift] || "");
+  if (str.length < ndays) str = str.padEnd(ndays, ".");
+  if (str.length > ndays) str = str.slice(0, ndays);
+  const arr = [...str];
+  arr[day - 1] = char;
+  record.s[shift] = arr.join("");
+  return record;
+}
+
+function isAdmin() {
+  return state.profile?.active === true && state.profile?.role === "admin";
+}
+
+async function startFirebase() {
+  $("#currentHostname").textContent = window.location.hostname || "arquivo local";
+  if (!configured()) {
+    showOnlyGate("configGate");
+    return;
+  }
+
+  app = initializeApp(FIREBASE);
+  auth = getAuth(app);
+  db = getFirestore(app);
+
+  if (CONFIG.appCheckSiteKey) {
+    try {
+      initializeAppCheck(app, {
+        provider: new ReCaptchaEnterpriseProvider(CONFIG.appCheckSiteKey),
+        isTokenAutoRefreshEnabled: true
+      });
+    } catch (error) {
+      console.warn("App Check não pôde ser inicializado:", error);
+    }
+  }
+
+  await setPersistence(auth, CONFIG.sessionOnly === false ? browserLocalPersistence : browserSessionPersistence);
+
+  onAuthStateChanged(auth, handleAuthState);
+}
+
+async function handleAuthState(user) {
+  cleanupSubscriptions();
+  state.user = user || null;
+  state.profile = null;
+  state.schools = {};
+  state.months = {};
+  state.records = {};
+
+  if (!user) {
+    showOnlyGate("loginGate");
+    return;
+  }
+
+  try {
+    const profileSnap = await getDoc(doc(db, "users", user.uid));
+    const profile = profileSnap.exists() ? profileSnap.data() : null;
+
+    if (!profile || profile.active !== true) {
+      await requestAccess(user);
+      $("#pendingUserName").textContent = user.displayName || "Usuário Google";
+      $("#pendingUserEmail").textContent = user.email || "";
+      $("#pendingUserUid").textContent = user.uid;
+      showOnlyGate("pendingGate");
+      return;
+    }
+
+    state.profile = { uid: user.uid, ...profile };
+    enterAuthorizedApp();
+  } catch (error) {
+    console.error(error);
+    showToast("Não foi possível validar seu acesso. Confira as regras do Firestore.");
+    showOnlyGate("pendingGate");
+    $("#pendingUserName").textContent = user.displayName || "Usuário";
+    $("#pendingUserEmail").textContent = user.email || "";
+    $("#pendingUserUid").textContent = user.uid;
+  }
+}
+
+async function requestAccess(user) {
+  const ref = doc(db, "accessRequests", user.uid);
+  await setDoc(ref, {
+    uid: user.uid,
+    email: user.email || "",
+    displayName: user.displayName || "",
+    photoURL: user.photoURL || "",
+    requestedAt: serverTimestamp()
+  }, { merge: true });
+}
+
+function cleanupSubscriptions() {
+  for (const key of ["unsubSchools","unsubMonths","unsubMonthRecords","unsubTasks","unsubAssistantSettings","unsubAssistantEvents","unsubSyncRuns"]) {
+    if (typeof state[key] === "function") state[key]();
+    state[key] = null;
+  }
+  for (const timerKey of ["clockTimer","assistantRefreshTimer","alertTimer","dayWatchTimer"]) {
+    if (state[timerKey]) clearInterval(state[timerKey]);
+    state[timerKey] = null;
+  }
+  if (state.autoPendingDebounce) clearTimeout(state.autoPendingDebounce);
+  state.autoPendingDebounce = null;
+  state.vaultPassphrase = null;
+}
+
+function enterAuthorizedApp() {
+  showApp();
+  setMonitorPerformanceMode(true);
+  const user = state.user;
+  $("#userName").textContent = state.profile.displayName || user.displayName || user.email || "Usuário";
+  $("#userRole").textContent = state.profile.role === "admin" ? "Administrador" : "Técnico";
+  const avatar = $("#userAvatar");
+  if (user.photoURL) {
+    avatar.src = user.photoURL;
+    avatar.hidden = false;
+  } else {
+    avatar.removeAttribute("src");
+    avatar.hidden = true;
+  }
+  $$(".admin-only").forEach(el => { el.hidden = !isAdmin(); });
+  if ($("#opsDate") && !$("#opsDate").value) $("#opsDate").value = localISODate();
+  subscribeSchools();
+  subscribeMonths();
+  subscribeMonthRecords(state.month);
+  subscribeSyncRuns();
+  if (isAdmin()) loadUserManagement();
+  enhanceAllSelects();
+  startAssistantEngine();
+
+}
+
+function subscribeSchools() {
+  state.unsubSchools = onSnapshot(collection(db, "schools"), snapshot => {
+    const schools = {};
+    snapshot.forEach(snap => { schools[snap.id] = { id: snap.id, ...snap.data() }; });
+    state.schools = schools;
+    renderSchoolHistorySelector();
+    scheduleMonitorRender();
+
+  }, error => {
+    console.error(error);
+    showToast("Falha ao carregar as escolas do Firestore.");
+  });
+}
+
+function subscribeMonths() {
+  state.unsubMonths = onSnapshot(collection(db, "months"), snapshot => {
+    const months = {};
+    snapshot.forEach(snap => { months[snap.id] = { id: snap.id, ...snap.data() }; });
+    state.months = months;
+    renderMonthSelect();
+    renderSchoolHistorySelector();
+    scheduleMonitorRender();
+  }, error => console.error("Falha ao carregar meses:", error));
+}
+
+function subscribeMonthRecords(month) {
+  if (typeof state.unsubMonthRecords === "function") state.unsubMonthRecords();
+  state.records = {};
+  renderMonitor();
+  state.unsubMonthRecords = onSnapshot(collection(db, "months", month, "schools"), snapshot => {
+    const records = {};
+    snapshot.forEach(snap => records[snap.id] = snap.data());
+    state.records = records;
+    scheduleMonitorRender();
+
+  }, error => {
+    console.error(error);
+    showToast(`Não foi possível carregar ${monthLabel(month)}.`);
+  });
+}
+
+async function getMonthRecordsOnce(month) {
+  if (month === state.month) return clone(state.records);
+  const snapshot = await getDocs(collection(db, "months", month, "schools"));
+  const records = {};
+  snapshot.forEach(snap => records[snap.id] = snap.data());
+  return records;
+}
+
+function availableMonths() {
+  const months = new Set(Object.keys(state.months));
+  months.add(state.month);
+  return [...months].filter(Boolean).sort();
+}
+
+function renderMonthSelect() {
+  const select = $("#monthSelect");
+  if (!select) return;
+  const months = availableMonths();
+  select.innerHTML = months.slice().reverse().map(m => `<option value="${m}" ${m === state.month ? "selected" : ""}>${monthLabel(m)}</option>`).join("");
+  enhanceSelect(select);
+  syncCustomSelect(select);
+}
+
+function countStatuses(records, shiftFilter = "TODOS") {
+  const counts = { G:0, R:0, J:0, X:0, ".":0 };
+  Object.entries(records || {}).forEach(([schoolId, record]) => {
+    const expected = effectiveShiftsForSchool(schoolId, record);
+    const shifts = shiftFilter === "TODOS" ? expected : [shiftFilter].filter(s => expected.includes(s));
+    shifts.forEach(shift => {
+      const value = record?.s?.[shift] || "";
+      for (const ch of value) counts[ch] = (counts[ch] || 0) + 1;
+    });
+  });
+  return counts;
+}
+
+function latestDataDay(records, month) {
+  const max = daysInMonth(month);
+  for (let day = max; day >= 1; day--) {
+    for (const [schoolId, record] of Object.entries(records || {})) {
+      for (const shift of effectiveShiftsForSchool(schoolId, record)) {
+        const ch = statusChar(record, shift, day);
+        if (["G","R","J"].includes(ch)) return day;
+      }
+    }
+  }
+  return null;
+}
+
+function renderSummary() {
+  const counts = countStatuses(state.records, state.shift);
+  const schoolCount = Object.keys(state.records).length;
+  const latest = latestDataDay(state.records, state.month);
+  $("#summaryGrid").innerHTML = `
+    <article class="card summary-card school-card-kpi clickable" data-summary-filter="TODOS"><span class="label">Escolas</span><strong class="value">${schoolCount}</strong><div class="note">presentes neste mês</div></article>
+    <article class="card summary-card sent-card clickable" data-summary-filter="enviada"><span class="label">Com frequência</span><strong class="value">${counts.G || 0}</strong><div class="note">clique para filtrar</div></article>
+    <article class="card summary-card pending-card clickable" data-summary-filter="pendente"><span class="label">Pendentes</span><strong class="value">${counts.R || 0}</strong><div class="note">clique para filtrar</div></article>
+    <article class="card summary-card justified-card clickable" data-summary-filter="justificada"><span class="label">Justificadas</span><strong class="value">${counts.J || 0}</strong><div class="note">${latest ? `situação até o dia ${String(latest).padStart(2,"0")}` : "sem situação registrada"}</div></article>`;
+  $$('[data-summary-filter]').forEach(card => card.addEventListener('click', () => {
+    state.status = card.dataset.summaryFilter;
+    $("#statusFilter").value = state.status;
+    renderMonitor();
+  }));
+}
+
+function schoolMatches(schoolId, meta, record) {
+  const query = normalizeText(state.search);
+  if (query) {
+    const hay = normalizeText([meta?.name, meta?.area, meta?.city, meta?.inep].join(" "));
+    if (!hay.includes(query)) return false;
+  }
+  const expected = effectiveShiftsForSchool(schoolId, record);
+  if (state.shift !== "TODOS" && !expected.includes(state.shift)) return false;
+  if (state.status !== "TODOS") {
+    const target = STATUS_CHAR[state.status];
+    const shifts = state.shift === "TODOS" ? expected : [state.shift].filter(shift => expected.includes(shift));
+    if (!shifts.some(shift => (record?.s?.[shift] || "").includes(target))) return false;
+  }
+  return true;
+}
+
+function scheduleMonitorRender(delay = 90) {
+  clearTimeout(monitorRenderTimer);
+  monitorRenderTimer = setTimeout(() => {
+    requestAnimationFrame(() => renderMonitor());
+  }, delay);
+}
+
+function virtualCalendarPlaceholder() {
+  return `<div class="calendar-virtual-placeholder" aria-hidden="true">
+    <div class="virtual-placeholder-bar"></div>
+    <div class="virtual-placeholder-grid"></div>
+    <span>Calendário otimizado</span>
+  </div>`;
+}
+
+function restoreBulkSelectionInCalendar(calendar) {
+  if (!calendar || !state.bulkSelection?.size) return;
+  calendar.querySelectorAll("[data-selection-key]").forEach(button => {
+    if (state.bulkSelection.has(button.dataset.selectionKey)) {
+      button.classList.add("bulk-selected");
+    }
+  });
+}
+
+function hydrateSchoolCalendar(card) {
+  if (!card?.isConnected || card.dataset.calendarHydrated === "1") return;
+  const schoolId = card.dataset.schoolId;
+  const calendar = card.querySelector(".virtual-calendar");
+  const record = state.records[schoolId];
+  if (!calendar || !record) return;
+
+  const expected = effectiveShiftsForSchool(schoolId, record);
+  const shifts = state.shift === "TODOS"
+    ? expected
+    : [state.shift].filter(shift => expected.includes(shift));
+
+  const ndays = daysInMonth(state.month);
+  calendar.innerHTML = shifts.length
+    ? renderCalendarHalf(schoolId, record, shifts, state.month, 1, Math.min(15, ndays)) +
+      (ndays > 15 ? renderCalendarHalf(schoolId, record, shifts, state.month, 16, ndays) : "")
+    : `<div class="empty-card">Sem turnos registrados neste mês.</div>`;
+
+  card.dataset.calendarHydrated = "1";
+  calendar.classList.add("is-hydrated");
+  restoreBulkSelectionInCalendar(calendar);
+}
+
+function dehydrateSchoolCalendar(card) {
+  if (!card?.isConnected || card.dataset.calendarHydrated !== "1") return;
+  const calendar = card.querySelector(".virtual-calendar");
+  if (!calendar) return;
+  if (calendar.contains(document.activeElement)) return;
+
+  calendar.innerHTML = virtualCalendarPlaceholder();
+  calendar.classList.remove("is-hydrated");
+  card.dataset.calendarHydrated = "0";
+}
+
+function setupCalendarVirtualization() {
+  if (calendarObserver) {
+    calendarObserver.disconnect();
+    calendarObserver = null;
+  }
+
+  const cards = $$(".school-card[data-school-id]", $("#schoolList"));
+  if (!cards.length) return;
+
+  if (!("IntersectionObserver" in window)) {
+    cards.forEach(hydrateSchoolCalendar);
+    return;
+  }
+
+  calendarObserver = new IntersectionObserver(entries => {
+    for (const entry of entries) {
+      const card = entry.target;
+      if (entry.isIntersecting) {
+        hydrateSchoolCalendar(card);
+      } else {
+        dehydrateSchoolCalendar(card);
+      }
+    }
+  }, {
+    root: null,
+    rootMargin: VIRTUAL_CALENDAR_MARGIN,
+    threshold: 0
+  });
+
+  cards.forEach(card => calendarObserver.observe(card));
+}
+
+function setMonitorPerformanceMode(enabled) {
+  document.body.classList.toggle("monitor-performance-mode", Boolean(enabled));
+}
+
+function renderMonitor() {
+  if (!$("#schoolList") || $("#appShell")?.hidden) return;
+  renderMonthSelect();
+  $("#monthTitle").textContent = monthLabel(state.month);
+  const meta = state.months[state.month] || {};
+  const sourceParts = [];
+  if (meta.lastCompanionSyncAt) sourceParts.push("MFS Companion sincronizado");
+  if (meta.lastCompanionRange) sourceParts.push(meta.lastCompanionRange);
+  sourceParts.push("dados protegidos no Firestore");
+  $("#sourceInfo").textContent = sourceParts.join(" · ");
+  $("#monthSelect").value = state.month;
+  $("#shiftFilter").value = state.shift;
+  $("#statusFilter").value = state.status;
+  syncCustomSelect($("#monthSelect"));
+  syncCustomSelect($("#shiftFilter"));
+  syncCustomSelect($("#statusFilter"));
+  renderSummary();
+
+  const filtered = Object.entries(state.records)
+    .filter(([id, record]) => schoolMatches(id, state.schools[id] || { id, name:id }, record))
+    .sort((a,b) => (state.schools[a[0]]?.name || a[0]).localeCompare(state.schools[b[0]]?.name || b[0], "pt-BR"));
+  const latest = latestDataDay(state.records, state.month);
+  const shiftLabel = state.shift === "TODOS" ? "todos os turnos" : SHIFT_LABELS[state.shift];
+  const statusLabel = state.status === "TODOS" ? "todas as situações" : ({enviada:"com frequência",pendente:"pendentes",justificada:"justificadas"}[state.status] || state.status);
+  $("#resultMeta").innerHTML = `<span><strong>${filtered.length}</strong> escola${filtered.length === 1 ? "" : "s"}</span><span>${escapeHtml(shiftLabel)}</span><span>${escapeHtml(statusLabel)}</span>${latest ? `<span>dados até o dia <strong>${String(latest).padStart(2,"0")}</strong></span>` : ""}`;
+
+  if (!filtered.length) {
+    if (calendarObserver) calendarObserver.disconnect();
+    $("#schoolList").innerHTML = `<article class="card empty-card large-empty"><strong>${Object.keys(state.records).length ? "Nenhuma escola encontrada" : "Banco sem dados para este mês"}</strong><span>${Object.keys(state.records).length ? "Ajuste os filtros." : "Sincronize o Monitora pelo MFS Companion para popular este mês."}</span></article>`;
+    return;
+  }
+  $("#schoolList").innerHTML = filtered.map(([id, record]) => renderSchoolCard(id, state.schools[id] || {id,name:id}, record, state.month)).join("");
+  setupCalendarVirtualization();
+}
+
+function perSchoolCounts(record, shifts) {
+  const out = { G:0, R:0, J:0 };
+  shifts.forEach(shift => { for (const ch of record?.s?.[shift] || "") if (ch in out) out[ch]++; });
+  return out;
+}
+
+function weekdayShort(month, day) {
+  const [year, mo] = month.split("-").map(Number);
+  return ["DOM","SEG","TER","QUA","QUI","SEX","SAB"][new Date(year, mo - 1, day).getDay()];
+}
+
+function shiftCode(shift) {
+  return ({manha:"M",tarde:"T",noite:"N",integral:"I"})[shift] || "?";
+}
+
+function renderCalendarHalf(id, record, shifts, month, startDay, endDay) {
+  const cols = endDay - startDay + 1;
+  const headers = [];
+  const days = [];
+  for (let day = startDay; day <= endDay; day++) {
+    const todayKey = localISODate();
+    const isToday = month === todayKey.slice(0,7) && day === Number(todayKey.slice(-2));
+    headers.push(`<div class="calendar-day-head ${isToday ? "today-column" : ""}"><span>${weekdayShort(month, day)}</span><strong>${String(day).padStart(2,"0")}</strong>${isToday ? '<i class="today-dot"></i>' : ''}</div>`);
+    const chips = shifts.map(shift => {
+      const ch = statusChar(record, shift, day);
+      const info = STATUS_INFO[ch] || STATUS_INFO["?"];
+      const reason = record?.r?.[String(day)]?.[shift] || (ch === "X" ? record?.n?.[String(day)] : "") || "";
+      const title = `${String(day).padStart(2,"0")}/${month.slice(5,7)}/${month.slice(0,4)} · ${SHIFT_LABELS[shift]} · ${info.label}${reason ? ` · ${reason}` : ""}`;
+      return `<button class="status-chip ${info.cls}${reason ? " has-reason" : ""}" type="button" data-edit-status="1" data-school-id="${escapeHtml(id)}" data-day="${day}" data-shift="${shift}" data-status-char="${ch}" data-month="${month}" data-selection-key="${escapeHtml(selectionKey(id,day,shift,month))}" title="${escapeHtml(title)}">${shiftCode(shift)}</button>`;
+    }).join("");
+    days.push(`<div class="calendar-day ${isToday ? "today-column" : ""}">${chips}</div>`);
+  }
+  return `<div class="calendar-half"><div class="calendar-body"><div class="calendar-header" style="--cols:${cols}">${headers.join("")}</div><div class="calendar-grid" style="--cols:${cols}">${days.join("")}</div></div></div>`;
+}
+
+function renderSchoolCard(id, meta, record, month) {
+  const expected = effectiveShiftsForSchool(id, record);
+  const shifts = state.shift === "TODOS" ? expected : [state.shift].filter(s => expected.includes(s));
+  const counts = perSchoolCounts(record, shifts);
+  const nonSchool = Object.entries(record?.n || {}).map(([day, reason]) => `${day}: ${reason}`).join(" · ");
+  const expectedText = expected.length ? expected.map(shift => SHIFT_LABELS[shift]).join(" · ") : "Nenhum turno esperado";
+  return `<article class="card school-card" data-school-id="${escapeHtml(id)}" data-calendar-hydrated="0">
+    <header class="school-head"><div class="school-name"><h3>${escapeHtml(meta?.name || id)}</h3><div class="school-meta">${meta?.area ? `<span class="meta-pill">${escapeHtml(meta.area)}</span>` : ""}${meta?.city ? `<span class="meta-pill">${escapeHtml(meta.city)}</span>` : ""}${meta?.inep ? `<span class="meta-pill">INEP ${escapeHtml(meta.inep)}</span>` : ""}<span class="meta-pill expected-shifts-pill" title="Turnos recebidos pelo MFS Companion">Companion: ${escapeHtml(expectedText)}</span></div></div><div class="school-head-actions"><button class="school-profile-button" type="button" data-school-history="${escapeHtml(id)}">Histórico</button><button class="school-profile-button" type="button" data-school-profile="${escapeHtml(id)}">Perfil</button><div class="school-counts"><div class="school-count"><strong>${counts.G}</strong><small>freq.</small></div><div class="school-count"><strong>${counts.R}</strong><small>pend.</small></div><div class="school-count"><strong>${counts.J}</strong><small>just.</small></div></div></div></header>
+    <div class="school-calendar virtual-calendar">${virtualCalendarPlaceholder()}</div>
+    <div class="school-footer"><span class="hint">Clique em M, T, N ou I para editar</span><span class="non-school-note" title="${escapeHtml(nonSchool)}">${nonSchool ? `Ocorrências: ${escapeHtml(nonSchool)}` : "Sem ocorrências cadastradas"}</span></div>
+  </article>`;
+}
+
+function editableRecordForMonth(schoolId, month) {
+  if (month === state.month && state.records?.[schoolId]) return state.records[schoolId];
+  if (state.schoolHistoryId === schoolId && state.schoolHistoryRecords?.[month]) return state.schoolHistoryRecords[month];
+  return null;
+}
+
+function openStatusEditor(schoolId, day, shift, month = state.month) {
+  const record = editableRecordForMonth(schoolId, month);
+  if (!record) return;
+  const meta = state.schools[schoolId] || {};
+  const ch = statusChar(record, shift, day);
+  const reason = record?.r?.[String(day)]?.[shift] || (ch === "X" ? record?.n?.[String(day)] : "") || "";
+  state.editor = { schoolId, day:Number(day), shift, month, before:ch };
+  $("#editorSchool").textContent = meta.name || schoolId;
+  $("#editorDate").textContent = `${String(day).padStart(2,"0")}/${month.slice(5,7)}/${month.slice(0,4)}`;
+  $("#editorShift").textContent = SHIFT_LABELS[shift] || shift;
+  $("#editorStatus").value = ["G","R","J","X","."].includes(ch) ? ch : ".";
+  syncCustomSelect($("#editorStatus"));
+  $("#editorReason").value = reason;
+  updateEditorHint();
+  $("#statusModal").classList.add("open");
+  $("#statusModal").setAttribute("aria-hidden","false");
+}
+
+function closeStatusEditor() {
+  state.editor = null;
+  $("#statusModal").classList.remove("open");
+  $("#statusModal").setAttribute("aria-hidden","true");
+}
+
+function updateEditorHint() {
+  const status = $("#editorStatus")?.value;
+  const map = { G:"Marque quando a frequência foi enviada/regularizada.", R:"A escola ficará pendente e poderá aparecer na cobrança diária.", J:"Informe o motivo da justificativa.", X:"Use para dia/turno não letivo.", ".":"Limpa o status deste dia/turno." };
+  $("#editorHint").textContent = map[status] || "A observação é opcional.";
+}
+
+async function saveStatusEditor() {
+  if (!state.editor) return;
+  const { schoolId, day, shift, month, before } = state.editor;
+  const record = clone(editableRecordForMonth(schoolId, month) || { s:{}, r:{}, n:{} });
+  const after = $("#editorStatus").value;
+  const reason = $("#editorReason").value.trim();
+  setStatusChar(record, shift, day, after, month);
+  record.r ||= {};
+  if (reason && after !== ".") {
+    record.r[String(day)] ||= {};
+    record.r[String(day)][shift] = reason;
+  } else if (record.r[String(day)]) {
+    delete record.r[String(day)][shift];
+    if (!Object.keys(record.r[String(day)]).length) delete record.r[String(day)];
+  }
+  const updates = {
+    [`s.${shift}`]: record.s[shift],
+    updatedAt: serverTimestamp(),
+    updatedBy: state.user.uid,
+    source: "manual"
+  };
+  const reasonPath = `r.${day}.${shift}`;
+  updates[reasonPath] = reason && after !== "." ? reason : deleteField();
+  try {
+    await updateDoc(doc(db, "months", month, "schools", schoolId), updates);
+    await setDoc(doc(db, "months", month), { label:monthLabel(month), updatedAt:serverTimestamp(), updatedBy:state.user.uid, lastSource:"manual" }, { merge:true });
+    await addDoc(collection(db, "auditLogs"), {
+      type:"manual_status",
+      schoolId,
+      month,
+      date:`${month}-${String(day).padStart(2,"0")}`,
+      shift,
+      before,
+      after,
+      reason,
+      createdAt:serverTimestamp(),
+      createdBy:state.user.uid,
+      createdByEmail:state.user.email || ""
+    });
+
+    // Atualização otimista para a tela em que o técnico está trabalhando.
+    if (month === state.month && state.records?.[schoolId]) state.records[schoolId] = clone(record);
+    if (state.schoolHistoryId === schoolId && state.schoolHistoryRecords?.[month]) {
+      state.schoolHistoryRecords[month] = clone(record);
+      renderSchoolHistory();
+    }
+
+    const editedDate = `${month}-${String(day).padStart(2,"0")}`;
+    closeStatusEditor();
+    if ($("#opsDate")?.value === editedDate) renderOpsCenter();
+    showToast(`Status atualizado: ${STATUS_INFO[after]?.label || "Sem registro"}.`);
+  } catch (error) {
+    console.error(error);
+    showToast("Não foi possível salvar a alteração no Firestore.");
+  }
+}
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+const SAFE_BATCH_SIZE = 5;
+
+/*
+  Firestore Security Rules do MFS consultam o perfil do usuário e,
+  na criação de registros mensais, também verificam a existência da escola.
+  Para não ultrapassar os limites de access calls das Rules, as gravações
+  em massa são divididas em lotes pequenos.
+*/
+async function commitWriteOperationsInChunks(operations, chunkSize = SAFE_BATCH_SIZE) {
+  for (let index = 0; index < operations.length; index += chunkSize) {
+    const batch = writeBatch(db);
+    operations.slice(index, index + chunkSize).forEach(operation => operation(batch));
+    await batch.commit();
+  }
+}
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+async function buildChargeGroups(date) {
+  if (!date) return {groups:[]};
+  const month=date.slice(0,7), day=Number(date.slice(-2));
+  const records=month===state.month?state.records:await getMonthRecordsOnce(month);
+  const groups=new Map();
+  Object.entries(records).forEach(([id,record])=>{
+    effectiveShiftsForSchool(id, record).forEach(shift=>{
+      if (statusChar(record,shift,day)!=="R") return;
+      const meta=state.schools[id]||{};
+      if(!groups.has(id)) groups.set(id,{id,schoolName:meta.name||id,area:meta.area||"",shifts:[]});
+      const group=groups.get(id);
+      if(!group.shifts.includes(shift)) group.shifts.push(shift);
+    });
+  });
+  return {groups:[...groups.values()].sort((a,b)=>a.schoolName.localeCompare(b.schoolName,"pt-BR"))};
+}
+
+function greetingByTime(date = new Date()) {
+  const hour = date.getHours();
+  if (hour >= 5 && hour < 12) return "bom dia";
+  if (hour >= 12 && hour < 18) return "boa tarde";
+  return "boa noite";
+}
+
+function naturalShiftText(shifts) {
+  const labels = shifts.map(shift => SHIFT_LABELS[shift] || shift);
+  if (labels.length === 1) return labels[0];
+  if (labels.length === 2) return labels.join(" e ");
+  return `${labels.slice(0,-1).join(", ")} e ${labels.at(-1)}`;
+}
+
+function chargeMessage(group,date) {
+  const greeting = greetingByTime();
+  const today = localISODate();
+  const dateText = date === today ? "a frequência de hoje" : `a frequência do dia ${formatDateBR(date)}`;
+  const shiftText = naturalShiftText(group.shifts);
+  const shiftPhrase = group.shifts.length === 1 ? `no turno ${shiftText}` : `nos turnos ${shiftText}`;
+  return `Olá, ${greeting}! Venho comunicar que, ao verificar ${dateText}, identifiquei que ela ainda está pendente no sistema ${shiftPhrase}. Você consegue confirmar para mim se a frequência foi realizada corretamente ou se houve algum problema? Caso ainda seja necessário algum ajuste, pode me informar se está disponível para eu liberar a correção da frequência e deixarmos tudo ok? Obrigado!`;
+}
+
+function copyText(text) {
+  if (navigator.clipboard?.writeText) { navigator.clipboard.writeText(text).then(()=>showToast("Mensagem copiada.")); return; }
+  const area=document.createElement("textarea"); area.value=text; document.body.appendChild(area); area.select(); document.execCommand("copy"); area.remove(); showToast("Mensagem copiada.");
+}
+
+
+
+
+
+function pad2(value) { return String(value).padStart(2,"0"); }
+function dateKeyFromDate(date) { return `${date.getFullYear()}-${pad2(date.getMonth()+1)}-${pad2(date.getDate())}`; }
+function addDaysToDateKey(dateKey, delta) {
+  const [y,m,d] = dateKey.split("-").map(Number);
+  const dt = new Date(y,m-1,d); dt.setDate(dt.getDate()+delta); return dateKeyFromDate(dt);
+}
+function minutesOfDay(date = new Date()) { return date.getHours()*60 + date.getMinutes(); }
+function hhmmToMinutes(value) { const [h,m] = value.split(":").map(Number); return h*60+m; }
+function formatClock(date = new Date()) { return `${pad2(date.getHours())}:${pad2(date.getMinutes())}:${pad2(date.getSeconds())}`; }
+function formatLongDate(date = new Date()) { return new Intl.DateTimeFormat("pt-BR",{weekday:"long",day:"2-digit",month:"long",year:"numeric"}).format(date); }
+
+
+
+
+
+
+function startAssistantEngine() {
+  if (!state.user || !state.profile) return;
+  subscribeAssistantSettings();
+  subscribeTasks();
+  subscribeAssistantEvents();
+  tickClock();
+  state.clockTimer = setInterval(tickClock,1000);
+  refreshAssistantStatus();
+  state.assistantRefreshTimer = setInterval(refreshAssistantStatus,5*60*1000);
+  checkScheduledAlerts();
+  state.alertTimer = setInterval(checkScheduledAlerts,30*1000);
+  if ($("#taskDateInput") && !$("#taskDateInput").value) $("#taskDateInput").value = localISODate();
+  if ($("#eventDateInput") && !$("#eventDateInput").value) $("#eventDateInput").value = localISODate();
+}
+
+function tickClock() {
+  const now = new Date();
+  const time = formatClock(now);
+  const shortDate = `${pad2(now.getDate())}/${pad2(now.getMonth()+1)}/${now.getFullYear()}`;
+  if ($("#topClockTime")) $("#topClockTime").textContent = time;
+  if ($("#topClockDate")) $("#topClockDate").textContent = shortDate;
+  if ($("#assistantClockTime")) $("#assistantClockTime").textContent = time;
+  if ($("#assistantClockDate")) $("#assistantClockDate").textContent = formatLongDate(now);
+  if ($("#assistantGreeting")) {
+    const name = (state.profile?.displayName || state.user?.displayName || "").split(" ")[0];
+    $("#assistantGreeting").textContent = `${greetingByTime(now).replace(/^./,c=>c.toUpperCase())}${name ? `, ${name}` : ""}`;
+  }
+  renderRoutineTimeline();
+  renderWaterStatus();
+}
+
+function defaultAssistantSettings() {
+  return { waterIntervalMinutes:90, lastWaterAt:null };
+}
+
+function subscribeAssistantSettings() {
+  if (typeof state.unsubAssistantSettings === "function") state.unsubAssistantSettings();
+  const ref = doc(db,"users",state.user.uid,"settings","assistant");
+  state.unsubAssistantSettings = onSnapshot(ref,snap=>{
+    state.assistantSettings = { ...defaultAssistantSettings(), ...(snap.exists()?snap.data():{}) };
+    if ($("#waterIntervalSelect")) {
+      $("#waterIntervalSelect").value = String(state.assistantSettings.waterIntervalMinutes || 90);
+      syncCustomSelect($("#waterIntervalSelect"));
+    }
+    renderWaterStatus();
+  },error=>console.error("Falha nas configurações do assistente:",error));
+}
+
+async function saveAssistantSetting(data) {
+  await setDoc(doc(db,"users",state.user.uid,"settings","assistant"),{
+    ...data, updatedAt:serverTimestamp(), updatedBy:state.user.uid
+  },{merge:true});
+}
+
+function subscribeTasks() {
+  if (typeof state.unsubTasks === "function") state.unsubTasks();
+  state.unsubTasks = onSnapshot(collection(db,"users",state.user.uid,"tasks"),snapshot=>{
+    const tasks={}; snapshot.forEach(s=>tasks[s.id]={id:s.id,...s.data()}); state.tasks=tasks; renderTasks();
+  },error=>console.error("Falha ao carregar tarefas:",error));
+}
+
+function taskDueStamp(task) { return `${task.dueDate || "9999-12-31"}T${task.dueTime || "23:59"}`; }
+function renderTasks() {
+  if (!$("#taskList")) return;
+  const nowStamp = `${localISODate()}T${pad2(new Date().getHours())}:${pad2(new Date().getMinutes())}`;
+  const tasks = Object.values(state.tasks).sort((a,b)=>Number(a.done)-Number(b.done) || taskDueStamp(a).localeCompare(taskDueStamp(b)));
+  const openCount = tasks.filter(t=>!t.done).length;
+  $("#taskCount").textContent = String(openCount);
+  $("#taskList").innerHTML = tasks.length ? tasks.map(task=>{
+    const overdue=!task.done && taskDueStamp(task)<nowStamp;
+    return `<div class="task-item ${task.done?"done":""}"><button class="task-check" type="button" data-task-toggle="${task.id}" title="${task.done?"Reabrir":"Concluir"}">${task.done?"✓":""}</button><div class="task-copy"><strong>${escapeHtml(task.title||"Tarefa")}</strong><small class="${overdue?"task-overdue":""}">${task.dueDate?formatDateBR(task.dueDate):"Sem data"}${task.dueTime?` · ${task.dueTime}`:""}${overdue?" · ATRASADA":""}</small></div><button class="task-delete" type="button" data-task-delete="${task.id}" title="Excluir">×</button></div>`;
+  }).join("") : `<div class="assistant-loading">Nenhuma tarefa aberta. Bom sinal.</div>`;
+}
+
+async function addTask() {
+  const title=$("#taskTitleInput")?.value.trim(); if(!title){showToast("Digite uma tarefa.");return;}
+  const dueDate=$("#taskDateInput")?.value||""; const dueTime=$("#taskTimeInput")?.value||"";
+  await addDoc(collection(db,"users",state.user.uid,"tasks"),{title,dueDate,dueTime,done:false,createdAt:serverTimestamp(),updatedAt:serverTimestamp(),updatedBy:state.user.uid});
+  $("#taskTitleInput").value=""; showToast("Tarefa adicionada ao Assistente.");
+}
+async function toggleTask(taskId){const task=state.tasks[taskId];if(!task)return;await updateDoc(doc(db,"users",state.user.uid,"tasks",taskId),{done:!task.done,updatedAt:serverTimestamp(),updatedBy:state.user.uid});}
+async function deleteTaskById(taskId){await deleteDoc(doc(db,"users",state.user.uid,"tasks",taskId));}
+
+function workRoutineFor(date=new Date()) {
+  const friday=date.getDay()===5;
+  return [
+    {time:"09:30",title:"Pausa de 10 minutos",detail:"Retorno às 09:40",key:"break-morning"},
+    {time:"12:20",title:"Almoço",detail:"Intervalo de almoço",key:"lunch"},
+    {time:"13:20",title:"Volta do almoço",detail:"Retomar atendimentos e monitoramento",key:"lunch-return"},
+    {time:"15:00",title:"Pausa de 10 minutos",detail:"Retorno às 15:10",key:"break-afternoon"},
+    {time:friday?"16:20":"17:20",title:"Fim do expediente",detail:friday?"Sexta-feira · saída às 16:20":"Saída às 17:20",key:"end-work"}
+  ];
+}
+function renderRoutineTimeline(){if(!$("#routineTimeline"))return;const now=minutesOfDay();const items=workRoutineFor();$("#routineTimeline").innerHTML=items.map((item,i)=>{const t=hhmmToMinutes(item.time);const next=items.find(x=>hhmmToMinutes(x.time)>=now);return `<div class="routine-item ${next===item?"current":""}"><span class="routine-time">${item.time}</span><i class="routine-dot"></i><div class="routine-copy"><strong>${item.title}</strong><small>${item.detail}</small></div></div>`}).join("");}
+
+function notifyUser(title,body){showToast(body||title);if("Notification" in window && Notification.permission==="granted"){try{new Notification(title,{body,icon:""});}catch{}}}
+async function requestBrowserNotifications(){if(!("Notification" in window)){showToast("Este navegador não oferece notificações Web.");return;}const result=await Notification.requestPermission();showToast(result==="granted"?"Notificações ativadas.":"Notificações não foram autorizadas.");}
+
+function waterDueInfo(){const interval=Number(state.assistantSettings?.waterIntervalMinutes||90);const last=state.assistantSettings?.lastWaterAt?new Date(state.assistantSettings.lastWaterAt):null;const now=new Date();if(!last)return{due:true,next:null,minutes:0};const next=new Date(last.getTime()+interval*60000);return{due:now>=next,next,minutes:Math.max(0,Math.ceil((next-now)/60000))};}
+function renderWaterStatus(){if(!$("#waterStatusText"))return;const info=waterDueInfo();if(info.due){$("#waterStatusText").textContent="Hora de beber água. Registre quando beber para reiniciar o lembrete.";}else{$("#waterStatusText").textContent=`Próximo lembrete em aproximadamente ${info.minutes} min · ${pad2(info.next.getHours())}:${pad2(info.next.getMinutes())}.`;}}
+async function registerWater(){await saveAssistantSetting({lastWaterAt:new Date().toISOString(),waterIntervalMinutes:Number($("#waterIntervalSelect").value||90)});showToast("Água registrada. Próximo lembrete programado.");}
+
+function sessionAlertKey(key,time,date=localISODate()){return `mfs-alert:${date}:${key}:${time}`;}
+function checkScheduledAlerts(){if(!state.user||!state.profile)return;const now=new Date();const hm=`${pad2(now.getHours())}:${pad2(now.getMinutes())}`;for(const slot of [{time:"08:00",label:"Sincronize o Monitora para iniciar o dia"},{time:"12:05",label:"Atualize Manhã e Integral no Companion"},{time:"15:35",label:"Atualize o turno da Tarde no Companion"}]){if(hm===slot.time){const k=sessionAlertKey(`sync-${slot.time}`,slot.time);if(!sessionStorage.getItem(k)){sessionStorage.setItem(k,"1");notifyUser("MFS · Companion",slot.label);}}}for(const item of workRoutineFor(now)){if(hm!==item.time)continue;const key=sessionAlertKey(item.key,item.time);if(sessionStorage.getItem(key))continue;sessionStorage.setItem(key,"1");notifyUser(`MFS · ${item.title}`,item.detail);}const water=waterDueInfo();if(water.due){const bucket=Math.floor(Date.now()/(30*60*1000));const key=`mfs-water:${bucket}`;if(!sessionStorage.getItem(key)){sessionStorage.setItem(key,"1");notifyUser("MFS · Hora da água","Reserve um minuto para beber água e depois registre no Assistente.");}}checkTaskAlerts();}
+function checkTaskAlerts(){const now=new Date();const today=localISODate();const hm=`${pad2(now.getHours())}:${pad2(now.getMinutes())}`;Object.values(state.tasks).forEach(task=>{if(task.done||task.dueDate!==today||!task.dueTime||task.dueTime!==hm)return;const key=sessionAlertKey(`task-${task.id}`,hm);if(sessionStorage.getItem(key))return;sessionStorage.setItem(key,"1");notifyUser("MFS · Tarefa agora",task.title||"Você tem uma tarefa agendada.");});}
+
+async function refreshAssistantStatus(){
+  if(!state.user||!state.profile)return;
+  try{
+    const today=localISODate();
+    const yesterday=addDaysToDateKey(today,-1);
+    const [todayRecords,yesterdayRecords]=await Promise.all([getMonthRecordsOnce(today.slice(0,7)),getMonthRecordsOnce(yesterday.slice(0,7))]);
+    const shiftPending=(records,date,shift)=>{const day=Number(date.slice(-2));let count=0;Object.entries(records).forEach(([id,record])=>{if(effectiveShiftsForSchool(id,record).includes(shift)&&statusChar(record,shift,day)==="R")count++;});return count;};
+    const latest=latestSyncRun();const latestMs=syncRunMillis(latest);const ageMinutes=latestMs?Math.max(0,Math.floor((Date.now()-latestMs)/60000)):null;const syncedToday=!!latest&&String(latest.rangeEnd||latest.date||"")>=today;const now=minutesOfDay();
+    const checks=[
+      {kind:"sync",label:"Sincronização Monitora",due:"08:00",done:syncedToday&&ageMinutes!==null&&ageMinutes<=180,overdue:!syncedToday||ageMinutes===null||ageMinutes>180,detail:latestMs?`Última sincronização há ${ageMinutes} min`:"Nenhuma sincronização registrada"},
+      {kind:"shift",date:yesterday,shift:"noite",label:"Noite de ontem",due:"08:00",pending:shiftPending(yesterdayRecords,yesterday,"noite")},
+      {kind:"shift",date:today,shift:"manha",label:"Manhã",due:"12:00",pending:shiftPending(todayRecords,today,"manha")},
+      {kind:"shift",date:today,shift:"integral",label:"Integral",due:"12:00",pending:shiftPending(todayRecords,today,"integral")},
+      {kind:"shift",date:today,shift:"tarde",label:"Tarde",due:"15:30",pending:shiftPending(todayRecords,today,"tarde")}
+    ].map(item=>item.kind==="sync"?item:{...item,done:item.pending===0,overdue:item.pending>0&&now>=hhmmToMinutes(item.due),detail:item.pending?`${item.pending} escola(s) pendente(s)`:"Sem pendências"});
+    state.assistantOps=checks;renderAssistantChecklist();await renderCalendarAlerts();updateAssistantNextAction();
+  }catch(error){console.error("Falha ao atualizar Assistente:",error);}
+}
+function renderAssistantChecklist(){if(!$("#assistantChecklist"))return;const items=state.assistantOps||[];$("#assistantChecklist").innerHTML=items.map(item=>{const cls=item.done?"done":item.overdue?"pending":"wait";const icon=item.done?"✓":item.overdue?"!":"◷";const text=item.kind==="sync"?(item.done?"Atualizado":"Sincronizar"):(item.pending?`${item.pending} pend.`:"Concluído");const sub=item.kind==="sync"?item.detail:`${item.date===localISODate()?"Hoje":formatDateBR(item.date)} · ${item.detail} · referência ${item.due}`;return `<div class="assistant-check-item"><span class="assistant-check-icon ${cls}">${icon}</span><div class="assistant-check-copy"><strong>${escapeHtml(item.label)}</strong><small>${escapeHtml(sub)}</small></div><span class="assistant-check-badge">${escapeHtml(text)}</span></div>`}).join("");}
+function updateAssistantNextAction(){const now=minutesOfDay();const items=state.assistantOps||[];const sync=items.find(i=>i.kind==="sync");const overdue=items.filter(i=>i.kind==="shift"&&i.overdue&&i.pending>0);let title="Rotina em dia",sub="O Companion está atualizado e não há cobrança vencida agora.";if(sync?.overdue){title="Sincronizar o Monitora";sub="O Assistente precisa de uma sincronização recente para trabalhar com a situação real das escolas.";}else if(overdue.length){const total=overdue.reduce((sum,item)=>sum+(item.pending||0),0);title=`${total} pendência(s) para cobrança`;sub=`Prioridade: ${overdue.map(x=>`${x.label} (${x.pending})`).join(" · ")}. Abra a Central operacional.`;}else{const nextRoutine=workRoutineFor().filter(i=>hhmmToMinutes(i.time)>now).sort((a,b)=>hhmmToMinutes(a.time)-hhmmToMinutes(b.time))[0];if(nextRoutine){title=`${nextRoutine.time} · ${nextRoutine.title}`;sub=nextRoutine.detail;}}if($("#assistantNextAction"))$("#assistantNextAction").innerHTML=`<span>Próxima ação</span><strong>${escapeHtml(title)}</strong>`;if($("#assistantNextText"))$("#assistantNextText").textContent=sub;if($("#assistantTopText"))$("#assistantTopText").textContent=sync?.overdue?"Sincronizar Monitora":overdue.length?`${overdue.reduce((s,x)=>s+(x.pending||0),0)} pendência(s)`:"Assistente";if($("#assistantTopSub"))$("#assistantTopSub").textContent=title;}
+
+function subscribeAssistantEvents(){if(typeof state.unsubAssistantEvents==="function")state.unsubAssistantEvents();state.unsubAssistantEvents=onSnapshot(collection(db,"assistantEvents"),snapshot=>{const events={};snapshot.forEach(s=>events[s.id]={id:s.id,...s.data()});state.assistantEvents=events;renderCalendarAlerts();},error=>console.error("Falha ao carregar eventos:",error));}
+async function addAssistantEvent(){if(!isAdmin())return;const title=$("#eventTitleInput")?.value.trim(),date=$("#eventDateInput")?.value,time=$("#eventTimeInput")?.value||"";if(!title||!date){showToast("Informe título e data do evento.");return;}await addDoc(collection(db,"assistantEvents"),{title,date,time,active:true,createdAt:serverTimestamp(),createdBy:state.user.uid,updatedAt:serverTimestamp(),updatedBy:state.user.uid});$("#eventTitleInput").value="";showToast("Evento compartilhado adicionado.");}
+async function renderCalendarAlerts(){if(!$("#calendarAlerts"))return;const today=localISODate();const tomorrow=addDaysToDateKey(today,1);const relevant=Object.values(state.assistantEvents).filter(e=>e.active!==false&&[today,tomorrow].includes(e.date)).sort((a,b)=>(a.date+a.time).localeCompare(b.date+b.time));let occurrenceRows=[];try{const month=today.slice(0,7);const records=month===state.month?state.records:await getMonthRecordsOnce(month);const day=String(Number(today.slice(-2)));const grouped=new Map();Object.entries(records).forEach(([id,record])=>{const reason=record?.n?.[day];if(reason){const key=reason;if(!grouped.has(key))grouped.set(key,[]);grouped.get(key).push(state.schools[id]?.name||id);}});occurrenceRows=[...grouped.entries()].map(([reason,schools])=>({title:reason,date:today,time:"",detail:`${schools.length} escola(s) com ocorrência no calendário`}));}catch{}const all=[...relevant.map(e=>({...e,detail:e.detail||"Evento compartilhado"})),...occurrenceRows];$("#calendarAlerts").innerHTML=all.length?all.map(e=>`<div class="calendar-alert"><strong>${escapeHtml(e.title)}</strong><span>${e.date===today?"Hoje":"Amanhã"}${e.time?` · ${e.time}`:""} · ${escapeHtml(e.detail||"")}</span></div>`).join(""):`<div class="assistant-loading">Nenhum evento ou ocorrência relevante para hoje e amanhã.</div>`;}
+
+function selectionKey(schoolId,day,shift,month=state.month){return `${month}|${schoolId}|${day}|${shift}`;}
+function selectPendingChip(button){
+  if(button?.dataset.statusChar!=="R")return;
+  const month=button.dataset.month||state.month;
+  const key=button.dataset.selectionKey||selectionKey(button.dataset.schoolId,button.dataset.day,button.dataset.shift,month);
+  state.bulkSelection.set(key,{schoolId:button.dataset.schoolId,day:Number(button.dataset.day),shift:button.dataset.shift,month});
+  button.classList.add("bulk-selected");
+}
+function clearBulkSelection(){state.bulkSelection.clear();$$('.status-chip.bulk-selected').forEach(el=>el.classList.remove('bulk-selected'));if($("#bulkActionBar"))$("#bulkActionBar").hidden=true;document.body.classList.remove("bulk-selecting");}
+function updateBulkBar(){const count=state.bulkSelection.size;if(!$("#bulkActionBar"))return;$("#bulkActionBar").hidden=!count;const months=new Set([...state.bulkSelection.values()].map(x=>x.month));$("#bulkCount").textContent=`${count} pendência${count===1?"":"s"} selecionada${count===1?"":"s"}${months.size>1?` · ${months.size} meses`:""}`;}
+function beginPendingDrag(event,button){if(event.button!==0||button.dataset.statusChar!=="R")return;event.preventDefault();const month=button.dataset.month||state.month;const startKey=button.dataset.selectionKey||selectionKey(button.dataset.schoolId,button.dataset.day,button.dataset.shift,month);clearBulkSelection();state.dragSelection={active:true,moved:false,startKey};selectPendingChip(button);document.body.classList.add("bulk-selecting");}
+function movePendingDrag(button){if(!state.dragSelection?.active||button.dataset.statusChar!=="R")return;const month=button.dataset.month||state.month;const key=button.dataset.selectionKey||selectionKey(button.dataset.schoolId,button.dataset.day,button.dataset.shift,month);if(key!==state.dragSelection.startKey)state.dragSelection.moved=true;selectPendingChip(button);}
+function finishPendingDrag(){if(!state.dragSelection?.active)return;const moved=state.dragSelection.moved;state.dragSelection=null;document.body.classList.remove("bulk-selecting");if(moved){state.suppressStatusClickUntil=Date.now()+350;updateBulkBar();}else{clearBulkSelection();}}
+
+function bulkChargeMessages(){const groups=new Map();for(const item of state.bulkSelection.values()){if(!groups.has(item.schoolId))groups.set(item.schoolId,{schoolId:item.schoolId,schoolName:state.schools[item.schoolId]?.name||item.schoolId,dates:new Map()});const g=groups.get(item.schoolId);const date=`${item.month}-${pad2(item.day)}`;if(!g.dates.has(date))g.dates.set(date,[]);g.dates.get(date).push(item.shift);}return [...groups.values()].map(group=>{const greeting=greetingByTime();const pieces=[...group.dates.entries()].sort().map(([date,shifts])=>`${date===localISODate()?"hoje":formatDateBR(date)} (${naturalShiftText(shifts)})`);const datesText=pieces.length===1?pieces[0]:pieces.length===2?pieces.join(" e "):`${pieces.slice(0,-1).join(", ")} e ${pieces.at(-1)}`;return `Olá, ${greeting}! Ao revisar as frequências da ${group.schoolName}, verifiquei que ainda existem pendências em ${datesText}. Você consegue confirmar para mim se essas frequências foram realizadas corretamente ou se houve algum problema? Caso ainda seja necessário algum ajuste, me avise se está disponível para eu liberar a correção e deixarmos tudo certo. Obrigado!`;});}
+function copyBulkCharges(){const messages=bulkChargeMessages();if(!messages.length)return;copyText(messages.join("\n\n--------------------\n\n"));showToast(`${messages.length} cobrança(s) gerada(s) a partir da seleção.`);}
+
+async function applyBulkStatus(){
+  if(!state.bulkSelection.size)return;
+  const after=$("#bulkStatusSelect").value;
+  const reason=$("#bulkReasonInput").value.trim();
+  const selectedItems=[...state.bulkSelection.values()];
+  const grouped=new Map();
+  for(const item of selectedItems){
+    const key=`${item.month}|${item.schoolId}`;
+    if(!grouped.has(key))grouped.set(key,{month:item.month,schoolId:item.schoolId,items:[]});
+    grouped.get(key).items.push(item);
+  }
+  const operations=[];
+  const optimistic=[];
+  for(const {month,schoolId,items} of grouped.values()){
+    const current=clone(editableRecordForMonth(schoolId,month)||{s:{},r:{},n:{}});
+    current.r ||= {};
+    for(const item of items){
+      setStatusChar(current,item.shift,item.day,after,month);
+      current.r[String(item.day)] ||= {};
+      if(reason&&after!==".")current.r[String(item.day)][item.shift]=reason;
+      else delete current.r[String(item.day)][item.shift];
+      if(!Object.keys(current.r[String(item.day)]).length)delete current.r[String(item.day)];
+    }
+    optimistic.push({month,schoolId,record:clone(current)});
+    operations.push(batch=>batch.set(doc(db,"months",month,"schools",schoolId),{
+      schoolId,month,s:current.s||{},r:current.r||{},n:current.n||{},source:"bulk_manual",updatedAt:serverTimestamp(),updatedBy:state.user.uid
+    },{merge:true}));
+  }
+  try{
+    await commitWriteOperationsInChunks(operations);
+    const months=[...new Set(selectedItems.map(item=>item.month))].sort();
+    await addDoc(collection(db,"auditLogs"),{type:"bulk_status",months,count:selectedItems.length,after,reason,createdAt:serverTimestamp(),createdBy:state.user.uid,createdByEmail:state.user.email||""});
+    for(const item of optimistic){
+      if(item.month===state.month&&state.records?.[item.schoolId])state.records[item.schoolId]=clone(item.record);
+      if(state.schoolHistoryId===item.schoolId&&state.schoolHistoryRecords?.[item.month])state.schoolHistoryRecords[item.month]=clone(item.record);
+    }
+    clearBulkSelection();
+    if($("#view-school")?.classList.contains("active"))renderSchoolHistory();
+    else renderMonitor();
+    showToast(`Alteração em massa aplicada em ${selectedItems.length} registro(s).`);
+  }catch(error){console.error(error);showToast("Não foi possível aplicar a alteração em massa.");}
+}
+
+function syncRunChangeRows(){const rows=[];for(const run of state.syncRuns||[]){for(const change of Array.isArray(run.changes)?run.changes:[])rows.push({...change,_run:run,_time:syncRunMillis(run)});}return rows.sort((a,b)=>b._time-a._time||String(b.date).localeCompare(String(a.date)));}
+async function opsDataForDate(date){const month=date.slice(0,7),day=Number(date.slice(-2));const records=month===state.month?state.records:await getMonthRecordsOnce(month);const statusGroups={R:new Map(),G:new Map(),J:new Map()};const isToday=date===localISODate();Object.entries(records).forEach(([id,record])=>{const meta=state.schools[id]||{};const baseShifts=isToday?effectiveShiftsForSchool(id,record):recordShifts(record);const shifts=baseShifts.filter(shift=>state.opsShift==="TODOS"||shift===state.opsShift);for(const shift of shifts){const ch=statusChar(record,shift,day);if(!statusGroups[ch])continue;if(!statusGroups[ch].has(id))statusGroups[ch].set(id,{id,schoolName:meta.name||id,area:meta.area||"",shifts:[]});statusGroups[ch].get(id).shifts.push(shift);}});const sortMap=map=>[...map.values()].sort((a,b)=>a.schoolName.localeCompare(b.schoolName,"pt-BR"));return{records,pending:sortMap(statusGroups.R),done:sortMap(statusGroups.G),justified:sortMap(statusGroups.J)};}
+function renderKanbanCards(groups,status,date){if(!groups.length)return `<div class="kanban-empty">Nenhuma escola nesta coluna.</div>`;return groups.map(group=>`<article class="kanban-card ${status}"><div class="kanban-card-main"><strong>${escapeHtml(group.schoolName)}</strong><small>${escapeHtml(group.area||"")}</small><div class="charge-shifts">${group.shifts.map(shift=>`<span class="charge-shift">${escapeHtml(SHIFT_LABELS[shift])}</span>`).join("")}</div></div><div class="kanban-card-actions">${status==="pending"?`<button class="mini-button approve" type="button" data-ops-charge-school="${escapeHtml(group.id)}">Cobrar</button>`:""}<button class="mini-button" type="button" data-school-profile="${escapeHtml(group.id)}">Perfil</button></div></article>`).join("");}
+function renderOpsCharges(groups,date){state.opsChargeGroups=groups;if($("#opsChargeTitle"))$("#opsChargeTitle").textContent=`Cobranças de ${formatDateBR(date)}`;if($("#opsChargeSubtitle"))$("#opsChargeSubtitle").textContent=groups.length?`${groups.length} escola(s) com pendência na situação atual do Companion.`:"Nenhuma escola pendente nesta data/filtro.";if($("#copyAllOpsCharges"))$("#copyAllOpsCharges").disabled=!groups.length;$$('[data-ops-charge-view]').forEach(button=>button.classList.toggle("active",button.dataset.opsChargeView===state.opsChargeView));const list=$("#opsChargeList");if(!list)return;list.className=`charge-list charge-view-${state.opsChargeView}`;if(!groups.length){list.innerHTML=`<div class="empty-preview small-empty"><strong>Sem cobranças</strong><span>Tudo regularizado para este filtro.</span></div>`;return;}if(state.opsChargeView==="list")list.innerHTML=`<div class="charge-table-wrap"><table class="charge-table"><thead><tr><th>Escola</th><th>Área/GRE</th><th>Turnos</th><th></th></tr></thead><tbody>${groups.map((group,index)=>`<tr><td><strong>${escapeHtml(group.schoolName)}</strong></td><td>${escapeHtml(group.area||"—")}</td><td><div class="charge-shifts">${group.shifts.map(shift=>`<span class="charge-shift">${escapeHtml(SHIFT_LABELS[shift])}</span>`).join("")}</div></td><td><button class="charge-copy" type="button" data-ops-charge-index="${index}">Copiar mensagem</button></td></tr>`).join("")}</tbody></table></div>`;else list.innerHTML=groups.map((group,index)=>`<article class="charge-item charge-card-item"><div class="charge-card-icon">!</div><div class="charge-card-copy"><h3>${escapeHtml(group.schoolName)}</h3><p>${escapeHtml(group.area||"")}</p><div class="charge-shifts">${group.shifts.map(shift=>`<span class="charge-shift">${escapeHtml(SHIFT_LABELS[shift])}</span>`).join("")}</div></div><button class="charge-copy" type="button" data-ops-charge-index="${index}">Copiar mensagem</button></article>`).join("");}
+function renderOpsLogs(date){
+  const all=syncRunChangeRows().filter(change=>change.date===date&&(state.opsShift==="TODOS"||change.shift===state.opsShift));
+  if($("#syncLogCount"))$("#syncLogCount").textContent=String(all.length);
+  const list=$("#syncLogList");if(!list)return;
+  if(!all.length){list.innerHTML=`<div class="assistant-loading">Nenhuma mudança registrada pelo Companion para esta data/filtro.</div>`;return;}
+  const row=change=>`<div class="sync-log-item"><span class="sync-log-status ${STATUS_INFO[change.after]?.cls||"blank"}">${STATUS_INFO[change.after]?.short||"•"}</span><div><strong>${escapeHtml(changeLogMessage(change))}</strong><small>${escapeHtml(companionStatusLabel(change.before))} → ${escapeHtml(companionStatusLabel(change.after))}${change.reason?` · ${escapeHtml(change.reason)}`:""}</small></div></div>`;
+  if(state.opsShift!=="TODOS"){list.innerHTML=all.slice(0,300).map(row).join("");return;}
+  const groups=SHIFT_ORDER.map(shift=>({shift,rows:all.filter(change=>change.shift===shift)})).filter(group=>group.rows.length);
+  list.innerHTML=groups.map(group=>`<section class="sync-log-shift-group"><header><strong>${escapeHtml(SHIFT_LABELS[group.shift])}</strong><span>${group.rows.length} alteração(ões)</span></header>${group.rows.slice(0,120).map(row).join("")}</section>`).join("");
+}
+async function renderOpsCenter(){if(!$("#view-ops")||!state.profile)return;const date=$("#opsDate")?.value||state.opsDate||localISODate();state.opsDate=date;state.opsShift=$("#opsShift")?.value||state.opsShift||"TODOS";try{const data=await opsDataForDate(date);$("#opsPendingCount").textContent=String(data.pending.length);$("#opsDoneCount").textContent=String(data.done.length);$("#opsJustifiedCount").textContent=String(data.justified.length);$("#opsPendingList").innerHTML=renderKanbanCards(data.pending,"pending",date);$("#opsDoneList").innerHTML=renderKanbanCards(data.done,"done",date);$("#opsJustifiedList").innerHTML=renderKanbanCards(data.justified,"justified",date);const latest=latestSyncRun(),age=latest?Math.max(0,Math.floor((Date.now()-syncRunMillis(latest))/60000)):null;$("#opsSummary").innerHTML=`<article class="card ops-stat"><span>Pendentes</span><strong>${data.pending.length}</strong></article><article class="card ops-stat"><span>Concluídas</span><strong>${data.done.length}</strong></article><article class="card ops-stat"><span>Justificadas</span><strong>${data.justified.length}</strong></article><article class="card ops-stat"><span>Último sync</span><strong>${age===null?"—":age<1?"agora":`${age}m`}</strong></article>`;renderOpsCharges(data.pending,date);renderOpsLogs(date);}catch(error){console.error("Central operacional:",error);showToast("Não foi possível montar a Central operacional.");}}
+function copyAllOpsCharges(){const date=$("#opsDate")?.value||localISODate();if(!state.opsChargeGroups.length)return;copyText(state.opsChargeGroups.map(group=>chargeMessage(group,date)).join("\n\n--------------------\n\n"));}
+
+function onlyDigits(value){return String(value||"").replace(/\D/g,"");}
+function openWhatsapp(phone){const digits=onlyDigits(phone);if(!digits){showToast("Informe um número de WhatsApp.");return;}window.open(`https://wa.me/${digits}`,"_blank","noopener,noreferrer");}
+function bytesToBase64(bytes){let binary="";bytes.forEach(b=>binary+=String.fromCharCode(b));return btoa(binary);}
+function base64ToBytes(value){const binary=atob(value);return Uint8Array.from(binary,c=>c.charCodeAt(0));}
+async function deriveVaultKey(passphrase,salt){const enc=new TextEncoder();const material=await crypto.subtle.importKey("raw",enc.encode(passphrase),"PBKDF2",false,["deriveKey"]);return crypto.subtle.deriveKey({name:"PBKDF2",salt,iterations:250000,hash:"SHA-256"},material,{name:"AES-GCM",length:256},false,["encrypt","decrypt"]);}
+async function encryptVaultPayload(payload,passphrase){const salt=crypto.getRandomValues(new Uint8Array(16));const iv=crypto.getRandomValues(new Uint8Array(12));const key=await deriveVaultKey(passphrase,salt);const data=new TextEncoder().encode(JSON.stringify(payload));const cipher=new Uint8Array(await crypto.subtle.encrypt({name:"AES-GCM",iv},key,data));return{version:1,salt:bytesToBase64(salt),iv:bytesToBase64(iv),ciphertext:bytesToBase64(cipher)};}
+async function decryptVaultPayload(secret,passphrase){const salt=base64ToBytes(secret.salt),iv=base64ToBytes(secret.iv),cipher=base64ToBytes(secret.ciphertext);const key=await deriveVaultKey(passphrase,salt);const clear=await crypto.subtle.decrypt({name:"AES-GCM",iv},key,cipher);return JSON.parse(new TextDecoder().decode(clear));}
+async function unlockVault(){const configRef=doc(db,"vault","config");const snap=await getDoc(configRef);if(!snap.exists()){if(!isAdmin()){showToast("O cofre ainda não foi inicializado por um administrador.");return false;}const pass=prompt("Crie a senha mestre do cofre MFS. Ela NÃO será salva. Use uma senha forte e compartilhe somente com técnicos autorizados.");if(!pass||pass.length<10){showToast("Use uma senha mestre com pelo menos 10 caracteres.");return false;}const confirmPass=prompt("Digite novamente a mesma senha mestre para confirmar:");if(pass!==confirmPass){showToast("As senhas não coincidem.");return false;}const verifier=await encryptVaultPayload({ok:true,label:"MFS_VAULT"},pass);await setDoc(configRef,{...verifier,createdAt:serverTimestamp(),createdBy:state.user.uid,updatedAt:serverTimestamp(),updatedBy:state.user.uid});state.vaultPassphrase=pass;showToast("Cofre inicializado e desbloqueado nesta sessão.");return true;}const pass=prompt("Senha mestre do cofre MFS:");if(!pass)return false;try{const result=await decryptVaultPayload(snap.data(),pass);if(!result?.ok)throw new Error("invalid");state.vaultPassphrase=pass;showToast("Cofre desbloqueado nesta sessão.");return true;}catch{showToast("Senha mestre incorreta.");return false;}}
+
+async function openSchoolProfile(schoolId){state.schoolProfileId=schoolId;const meta=state.schools[schoolId]||{};$("#profileSchoolName").textContent=meta.name||schoolId;$("#profileSchoolMeta").textContent=[meta.area,meta.city,meta.inep?`INEP ${meta.inep}`:""].filter(Boolean).join(" · ");const [profileSnap,secretSnap]=await Promise.all([getDoc(doc(db,"schoolProfiles",schoolId)),getDoc(doc(db,"schoolSecrets",schoolId))]);const profile=profileSnap.exists()?profileSnap.data():{};state.schoolProfileData=profile;$("#profileDirectorName").value=profile.directorName||"";$("#profileDirectorPhone").value=profile.directorPhone||"";$("#profileOperatorName").value=profile.operatorName||"";$("#profileOperatorPhone").value=profile.operatorPhone||"";$("#profileAnyDesk").value=profile.anydeskId||"";$("#profileNotes").value=profile.notes||"";state.schoolCredentials=[];if(secretSnap.exists()&&state.vaultPassphrase){try{const payload=await decryptVaultPayload(secretSnap.data(),state.vaultPassphrase);state.schoolCredentials=Array.isArray(payload.credentials)?payload.credentials:[];}catch{state.vaultPassphrase=null;}}renderCredentials();updateVaultStatus();$("#schoolProfileModal").classList.add("open");$("#schoolProfileModal").setAttribute("aria-hidden","false");}
+function closeSchoolProfile(){state.schoolProfileId=null;$("#schoolProfileModal").classList.remove("open");$("#schoolProfileModal").setAttribute("aria-hidden","true");}
+function updateVaultStatus(){if(!$("#vaultStatusText"))return;$("#vaultStatusText").textContent=state.vaultPassphrase?"Cofre desbloqueado nesta sessão":"Cofre bloqueado";$("#unlockVaultButton").textContent=state.vaultPassphrase?"Desbloqueado":"Desbloquear cofre";}
+function renderCredentials(){if(!$("#credentialList"))return;$("#credentialList").innerHTML=state.schoolCredentials.length?state.schoolCredentials.map((cred,index)=>`<div class="credential-row" data-cred-index="${index}"><div class="credential-grid"><input data-cred-field="name" value="${escapeHtml(cred.name||"")}" placeholder="Plataforma" /><input data-cred-field="url" value="${escapeHtml(cred.url||"")}" placeholder="https://..." /><input data-cred-field="username" value="${escapeHtml(cred.username||"")}" placeholder="Login" /><input data-cred-field="password" type="password" value="${escapeHtml(cred.password||"")}" placeholder="Senha" /><button class="credential-action credential-remove" type="button" data-remove-credential="${index}">×</button></div><div class="credential-copy-row"><button class="credential-action" type="button" data-open-credential="${index}">Abrir</button><button class="credential-action" type="button" data-copy-user="${index}">Copiar login</button><button class="credential-action" type="button" data-copy-pass="${index}">Copiar senha</button></div></div>`).join(""):`<div class="assistant-loading">${state.vaultPassphrase?"Nenhum acesso cadastrado para esta escola.":"Desbloqueie o cofre para visualizar ou cadastrar acessos."}</div>`;}
+function syncCredentialDraftFromDom(){const rows=$$("#credentialList .credential-row");if(!rows.length)return;state.schoolCredentials=rows.map(row=>({name:row.querySelector('[data-cred-field="name"]')?.value.trim()||"",url:row.querySelector('[data-cred-field="url"]')?.value.trim()||"",username:row.querySelector('[data-cred-field="username"]')?.value||"",password:row.querySelector('[data-cred-field="password"]')?.value||""}));}
+async function ensureVaultForProfile(){if(state.vaultPassphrase)return true;const ok=await unlockVault();if(ok&&state.schoolProfileId){const snap=await getDoc(doc(db,"schoolSecrets",state.schoolProfileId));if(snap.exists()){try{const payload=await decryptVaultPayload(snap.data(),state.vaultPassphrase);state.schoolCredentials=Array.isArray(payload.credentials)?payload.credentials:[];}catch{showToast("Não foi possível abrir os acessos desta escola.");return false;}}renderCredentials();updateVaultStatus();return true;}return false;}
+async function saveSchoolProfile(){const schoolId=state.schoolProfileId;if(!schoolId)return;syncCredentialDraftFromDom();const profile={schoolId,directorName:$("#profileDirectorName").value.trim(),directorPhone:$("#profileDirectorPhone").value.trim(),operatorName:$("#profileOperatorName").value.trim(),operatorPhone:$("#profileOperatorPhone").value.trim(),anydeskId:$("#profileAnyDesk").value.trim(),notes:$("#profileNotes").value.trim(),updatedAt:serverTimestamp(),updatedBy:state.user.uid};try{await setDoc(doc(db,"schoolProfiles",schoolId),profile,{merge:true});if(state.vaultPassphrase){const secret=await encryptVaultPayload({credentials:state.schoolCredentials},state.vaultPassphrase);await setDoc(doc(db,"schoolSecrets",schoolId),{schoolId,...secret,updatedAt:serverTimestamp(),updatedBy:state.user.uid},{merge:true});}await addDoc(collection(db,"auditLogs"),{type:"school_profile_updated",schoolId,createdAt:serverTimestamp(),createdBy:state.user.uid,createdByEmail:state.user.email||""});closeSchoolProfile();showToast("Perfil da escola salvo.");}catch(error){console.error(error);showToast("Não foi possível salvar o perfil da escola.");}}
+
+
+async function loadUserManagement() {
+  if(!isAdmin())return;
+  try {
+    const [requestsSnap,usersSnap]=await Promise.all([getDocs(collection(db,"accessRequests")),getDocs(collection(db,"users"))]);
+    const requests=[]; requestsSnap.forEach(s=>requests.push({uid:s.id,...s.data()}));
+    const users=[]; usersSnap.forEach(s=>users.push({uid:s.id,...s.data()}));
+    renderAccessRequests(requests);
+    renderAuthorizedUsers(users);
+  } catch(error) { console.error(error); showToast("Não foi possível carregar os usuários."); }
+}
+
+function renderAccessRequests(requests) {
+  $("#requestCount").textContent=String(requests.length);
+  $("#accessRequestList").innerHTML=requests.length?requests.map(req=>`<div class="access-item"><div class="access-identity"><img class="access-avatar" src="${escapeHtml(req.photoURL||"")}" alt="" onerror="this.style.visibility='hidden'"><div class="access-copy"><strong>${escapeHtml(req.displayName||"Usuário Google")}</strong><span>${escapeHtml(req.email||"")}</span><small>${escapeHtml(req.uid)}</small></div></div><div class="access-actions"><select data-role-for="${escapeHtml(req.uid)}"><option value="tecnico">Técnico</option><option value="admin">Administrador</option></select><button class="mini-button approve" type="button" data-approve-user="${escapeHtml(req.uid)}">Aprovar</button></div></div>`).join(""):`<div class="empty-preview small-empty"><strong>Nenhuma solicitação pendente</strong></div>`;
+  $$('[data-approve-user]').forEach(button=>button.addEventListener('click',()=>approveUser(button.dataset.approveUser,requests.find(r=>r.uid===button.dataset.approveUser))));
+  enhanceAllSelects($("#accessRequestList"));
+}
+
+function renderAuthorizedUsers(users) {
+  users.sort((a,b)=>(a.displayName||a.email||"").localeCompare(b.displayName||b.email||"","pt-BR"));
+  $("#authorizedUserList").innerHTML=users.length?users.map(user=>{const self=user.uid===state.user.uid;return `<div class="access-item"><div class="access-identity"><img class="access-avatar" src="${escapeHtml(user.photoURL||"")}" alt="" onerror="this.style.visibility='hidden'"><div class="access-copy"><strong>${escapeHtml(user.displayName||user.email||user.uid)}</strong><span>${escapeHtml(user.email||"")}</span><small><span class="role-badge ${user.active===false?"inactive":""}">${user.active===false?"Bloqueado":user.role||"tecnico"}</span></small></div></div><div class="access-actions"><select data-change-role="${escapeHtml(user.uid)}" ${self?"disabled":""}><option value="tecnico" ${user.role!=="admin"?"selected":""}>Técnico</option><option value="admin" ${user.role==="admin"?"selected":""}>Administrador</option></select><button class="mini-button ${user.active===false?"approve":"danger"}" type="button" data-toggle-user="${escapeHtml(user.uid)}" data-active="${user.active!==false}" ${self?"disabled":""}>${user.active===false?"Reativar":"Bloquear"}</button></div></div>`;}).join(""):`<div class="empty-preview small-empty"><strong>Nenhum usuário cadastrado</strong></div>`;
+  $$('[data-change-role]').forEach(select=>select.addEventListener('change',()=>changeUserRole(select.dataset.changeRole,select.value)));
+  $$('[data-toggle-user]').forEach(button=>button.addEventListener('click',()=>toggleUser(button.dataset.toggleUser,button.dataset.active==="true")));
+  enhanceAllSelects($("#authorizedUserList"));
+}
+
+async function approveUser(uid,request) {
+  if(!isAdmin()||!request)return;
+  const role=$(`[data-role-for="${CSS.escape(uid)}"]`)?.value||"tecnico";
+  try {
+    await setDoc(doc(db,"users",uid),{uid,email:request.email||"",displayName:request.displayName||"",photoURL:request.photoURL||"",role,active:true,createdAt:serverTimestamp(),updatedAt:serverTimestamp(),updatedBy:state.user.uid},{merge:true});
+    await deleteDoc(doc(db,"accessRequests",uid));
+    await addDoc(collection(db,"auditLogs"),{type:"user_approved",targetUid:uid,role,createdAt:serverTimestamp(),createdBy:state.user.uid,createdByEmail:state.user.email||""});
+    showToast("Usuário aprovado."); await loadUserManagement();
+  } catch(error){console.error(error);showToast("Não foi possível aprovar o usuário.");}
+}
+
+async function changeUserRole(uid,role) {
+  if(!isAdmin()||uid===state.user.uid)return;
+  try { await updateDoc(doc(db,"users",uid),{role,updatedAt:serverTimestamp(),updatedBy:state.user.uid}); showToast("Perfil atualizado."); await loadUserManagement(); }
+  catch(error){console.error(error);showToast("Não foi possível alterar o perfil.");}
+}
+
+async function toggleUser(uid,currentlyActive) {
+  if(!isAdmin()||uid===state.user.uid)return;
+  try { await updateDoc(doc(db,"users",uid),{active:!currentlyActive,updatedAt:serverTimestamp(),updatedBy:state.user.uid}); showToast(!currentlyActive?"Usuário reativado.":"Usuário bloqueado."); await loadUserManagement(); }
+  catch(error){console.error(error);showToast("Não foi possível atualizar o acesso.");}
+}
+
+
+function renderSchoolHistorySelector() {
+  const select = $("#schoolHistorySelect");
+  if (!select) return;
+  const schools = Object.values(state.schools || {})
+    .filter(meta => meta?.active !== false)
+    .sort((a,b) => (a.name || a.id).localeCompare(b.name || b.id, "pt-BR"));
+
+  if (!schools.length) {
+    select.innerHTML = '<option value="">Nenhuma escola carregada</option>';
+    select.disabled = true;
+    syncCustomSelect(select);
+    return;
+  }
+
+  select.disabled = false;
+  if (!state.schoolHistoryId || !state.schools[state.schoolHistoryId]) state.schoolHistoryId = schools[0].id;
+  select.innerHTML = schools.map(meta => `<option value="${escapeHtml(meta.id)}" ${meta.id === state.schoolHistoryId ? "selected" : ""}>${escapeHtml(meta.name || meta.id)}</option>`).join("");
+  enhanceSelect(select);
+  select.value = state.schoolHistoryId;
+  syncCustomSelect(select);
+  if ($("#schoolHistoryProfile")) $("#schoolHistoryProfile").disabled = !state.schoolHistoryId;
+}
+
+function historyShiftsForMonth(schoolId, record, month) {
+  const currentMonth = localISODate().slice(0,7);
+  // No mês atual usamos a grade operacional recebida pelo Companion.
+  // Meses anteriores preservam exatamente os turnos existentes no histórico.
+  return month === currentMonth ? effectiveShiftsForSchool(schoolId, record) : recordShifts(record);
+}
+
+function historyStatusCounts(schoolId, record, month) {
+  const counts = { G:0, R:0, J:0 };
+  for (const shift of historyShiftsForMonth(schoolId, record, month)) {
+    for (const ch of record?.s?.[shift] || "") if (ch in counts) counts[ch] += 1;
+  }
+  return counts;
+}
+
+function renderHistoryCalendarHalf(schoolId, record, shifts, month, startDay, endDay) {
+  const cols = endDay - startDay + 1;
+  const headers = [];
+  const days = [];
+  for (let day = startDay; day <= endDay; day++) {
+    headers.push(`<div class="calendar-day-head"><span>${weekdayShort(month, day)}</span><strong>${String(day).padStart(2,"0")}</strong></div>`);
+    const chips = shifts.map(shift => {
+      const ch = statusChar(record, shift, day);
+      const info = STATUS_INFO[ch] || STATUS_INFO["?"];
+      const reason = record?.r?.[String(day)]?.[shift] || (ch === "X" ? record?.n?.[String(day)] : "") || "";
+      const title = `${String(day).padStart(2,"0")}/${month.slice(5,7)}/${month.slice(0,4)} · ${SHIFT_LABELS[shift]} · ${info.label}${reason ? ` · ${reason}` : ""}`;
+      return `<button class="status-chip history-status-chip ${info.cls}${reason ? " has-reason" : ""}" type="button" data-edit-status="1" data-school-id="${escapeHtml(schoolId)}" data-day="${day}" data-shift="${shift}" data-status-char="${ch}" data-month="${month}" data-selection-key="${escapeHtml(selectionKey(schoolId,day,shift,month))}" title="${escapeHtml(title)}">${shiftCode(shift)}</button>`;
+    }).join("");
+    days.push(`<div class="calendar-day">${chips}</div>`);
+  }
+  return `<div class="calendar-half history-calendar-half"><div class="calendar-body"><div class="calendar-header" style="--cols:${cols}">${headers.join("")}</div><div class="calendar-grid" style="--cols:${cols}">${days.join("")}</div></div></div>`;
+}
+
+function renderSchoolHistory() {
+  const header = $("#schoolHistoryHeader");
+  const container = $("#schoolHistoryMonths");
+  if (!header || !container) return;
+  const schoolId = state.schoolHistoryId;
+  const meta = state.schools[schoolId];
+  if (!schoolId || !meta) {
+    header.innerHTML = '<article class="card history-empty-card"><strong>Selecione uma escola</strong><span>Os calendários mensais aparecerão aqui.</span></article>';
+    container.innerHTML = "";
+    return;
+  }
+
+  const expected = effectiveShiftsForSchool(schoolId, Object.values(state.schoolHistoryRecords)[0] || null);
+  const expectedText = expected.length ? expected.map(shift => SHIFT_LABELS[shift]).join(" · ") : "Nenhum turno definido";
+  const entries = Object.entries(state.schoolHistoryRecords).sort((a,b) => b[0].localeCompare(a[0]));
+  const totals = entries.reduce((acc,[month,record]) => {
+    const c = historyStatusCounts(schoolId, record, month);
+    acc.G += c.G; acc.R += c.R; acc.J += c.J;
+    return acc;
+  }, {G:0,R:0,J:0});
+
+  header.innerHTML = `<article class="card history-school-summary"><div class="history-school-main"><p class="eyebrow">Escola selecionada</p><h3>${escapeHtml(meta.name || schoolId)}</h3><div class="school-meta">${meta.area ? `<span class="meta-pill">${escapeHtml(meta.area)}</span>` : ""}${meta.city ? `<span class="meta-pill">${escapeHtml(meta.city)}</span>` : ""}${meta.inep ? `<span class="meta-pill">INEP ${escapeHtml(meta.inep)}</span>` : ""}<span class="meta-pill expected-shifts-pill">Esperados: ${escapeHtml(expectedText)}</span></div></div><div class="history-school-stats"><div><strong>${entries.length}</strong><small>meses</small></div><div><strong>${totals.G}</strong><small>freq.</small></div><div><strong>${totals.R}</strong><small>pend.</small></div><div><strong>${totals.J}</strong><small>just.</small></div></div></article>`;
+
+  if (!entries.length) {
+    container.innerHTML = '<article class="card history-empty-card"><strong>Sem histórico</strong><span>Não há meses gravados para esta escola.</span></article>';
+    return;
+  }
+
+  container.innerHTML = entries.map(([month, record]) => {
+    const shifts = historyShiftsForMonth(schoolId, record, month);
+    const counts = historyStatusCounts(schoolId, record, month);
+    const ndays = daysInMonth(month);
+    const monthMeta = state.months[month] || {};
+    return `<article class="card school-history-month-card"><header class="history-month-head"><div><p class="eyebrow">${escapeHtml(String(monthMeta.lastSource||"").includes("companion") ? "Companion" : "Histórico")}</p><h3>${monthLabel(month)}</h3><span>${shifts.length ? shifts.map(shift => SHIFT_LABELS[shift]).join(" · ") : "Sem turnos esperados"}</span></div><div class="history-month-counts"><span><b>${counts.G}</b> frequência</span><span><b>${counts.R}</b> pendente</span><span><b>${counts.J}</b> justificada</span></div></header><div class="school-calendar history-school-calendar">${shifts.length ? renderHistoryCalendarHalf(schoolId, record, shifts, month, 1, Math.min(15,ndays)) + (ndays > 15 ? renderHistoryCalendarHalf(schoolId, record, shifts, month, 16, ndays) : "") : '<div class="empty-card">Sem turnos esperados.</div>'}</div><div class="history-edit-hint">Clique em um turno para editar · segure e arraste sobre pendências vermelhas para selecionar em massa.</div></article>`;
+  }).join("");
+}
+
+async function loadSchoolHistory(schoolId = state.schoolHistoryId) {
+  if (!schoolId || !db || !state.profile) return;
+  state.schoolHistoryId = schoolId;
+  renderSchoolHistorySelector();
+  const requestId = ++state.schoolHistoryRequest;
+  const container = $("#schoolHistoryMonths");
+  if (container) container.innerHTML = '<article class="card history-loading-card"><span class="history-loader"></span><strong>Carregando histórico...</strong></article>';
+  const months = availableMonths().sort();
+  try {
+    const pairs = await Promise.all(months.map(async month => {
+      const snap = await getDoc(doc(db,"months",month,"schools",schoolId));
+      return snap.exists() ? [month, snap.data()] : null;
+    }));
+    if (requestId !== state.schoolHistoryRequest) return;
+    state.schoolHistoryRecords = Object.fromEntries(pairs.filter(Boolean));
+    renderSchoolHistory();
+  } catch (error) {
+    console.error("Falha ao carregar histórico da escola:", error);
+    if (requestId !== state.schoolHistoryRequest) return;
+    if (container) container.innerHTML = '<article class="card history-empty-card"><strong>Não foi possível carregar</strong><span>Confira sua conexão e tente novamente.</span></article>';
+  }
+}
+
+function openSchoolHistory(schoolId) {
+  if (!schoolId) return;
+  state.schoolHistoryId = schoolId;
+  state.schoolHistoryRecords = {};
+  switchView("school");
+}
+
+function switchView(view) {
+  if (view === "users" && !isAdmin()) return;
+
+  if ($(".view.active")?.dataset.viewPanel !== view && state.bulkSelection?.size) clearBulkSelection();
+  closeCustomSelects();
+
+  const current = $(".view.active");
+  const next = $(`.view[data-view-panel="${view}"]`);
+
+  if (current === next) {
+    setMonitorPerformanceMode(view === "monitor");
+    if (view === "users") loadUserManagement();
+    if (view === "assistant") refreshAssistantStatus();
+    if (view === "school") { renderSchoolHistorySelector(); if (state.schoolHistoryId) loadSchoolHistory(state.schoolHistoryId); }
+    $("#sidebar").classList.remove("open");
+    return;
+  }
+
+  $$(".nav-button").forEach(btn => btn.classList.toggle("active", btn.dataset.view === view));
+  $$(".view").forEach(panel => panel.classList.toggle("active", panel === next));
+
+  const labels = { monitor:"Acompanhamento", ops:"Operação & logs", school:"Escola", assistant:"Assistente", users:"Usuários" };
+  setMonitorPerformanceMode(view === "monitor");
+  $("#workspaceTitle").textContent = labels[view] || "MFS";
+  $("#sidebar").classList.remove("open");
+
+  if (next) {
+    next.classList.remove("soft-view-enter");
+    requestAnimationFrame(() => next.classList.add("soft-view-enter"));
+  }
+
+  if (view === "users") loadUserManagement();
+  if (view === "assistant") refreshAssistantStatus();
+  if (view === "ops") renderOpsCenter();
+  if (view === "school") { renderSchoolHistorySelector(); if (state.schoolHistoryId) loadSchoolHistory(state.schoolHistoryId); }
+}
+
+
+function companionStatusLabel(char){return STATUS_INFO[char]?.label||"Desconhecido";}
+function companionStatusFromTurn(turn){
+  const aulaRegistrada = turn?.aulaRegistrada === true || turn?.aulaRegistrada === 1 || turn?.aulaRegistrada === "1" || turn?.sourceStatus?.aulaRegistrada === true;
+  if(aulaRegistrada) return "G";
+  return turn?.status && STATUS_INFO[turn.status] ? turn.status : ".";
+}
+function companionShift(code){return SHIFT_CODES[String(code||"").toUpperCase()]||null;}
+function findSchoolByName(name){const n=normalizeText(name);if(!n)return null;return Object.entries(state.schools).map(([id,meta])=>({id,meta})).find(item=>normalizeText(item.meta?.name||"")===n)||null;}
+function safeReason(value){if(!value)return"";if(typeof value==="string")return value;try{return JSON.stringify(value);}catch{return String(value);}}
+function syncRunMillis(run){const value=run?.createdAt||run?.updatedAt;if(value?.toMillis)return value.toMillis();if(value?.seconds)return value.seconds*1000;if(typeof value==="string"){const t=Date.parse(value);return Number.isFinite(t)?t:0;}return 0;}
+function latestSyncRun(){return (state.syncRuns||[]).slice().sort((a,b)=>syncRunMillis(b)-syncRunMillis(a))[0]||null;}
+function changeLogMessage(change){const school=change.schoolName||change.schoolId,shift=SHIFT_LABELS[change.shift]||change.shift,date=formatDateBR(change.date);if(change.after==="G"&&change.before==="R")return `${school} realizou a presença do turno ${shift} - ${date}`;if(change.after==="G")return `${school} registrou a presença do turno ${shift} - ${date}`;if(change.after==="R")return `${school} está pendente no turno ${shift} - ${date}`;if(change.after==="J")return `${school} teve o turno ${shift} justificado - ${date}`;if(change.after==="X")return `${school} foi marcado como não letivo no turno ${shift} - ${date}`;if(change.after===".")return `${school} teve o registro do turno ${shift} removido - ${date}`;return `${school}: ${companionStatusLabel(change.before)} → ${companionStatusLabel(change.after)} · ${shift} · ${date}`;}
+function renderIncomingSyncDetails(changes,payload){const result=$("#syncResult"),preview=$("#companionSyncPreview");if(result)result.innerHTML=`<strong>🟢 ${monthLabel(payload.chunkMonth||payload.rangeEnd?.slice(0,7)||state.month)} sincronizado</strong><br>${changes.length} alteração(ões) aplicada(s) · execução ${escapeHtml(payload.runId||"")}`;if(!preview)return;preview.hidden=false;const rows=changes.slice(-160).reverse();preview.innerHTML=`<div class="sync-preview-head"><strong>${escapeHtml(formatDateBR(payload.rangeStart||payload.days?.[0]?.date||""))} → ${escapeHtml(formatDateBR(payload.rangeEnd||payload.days?.[payload.days.length-1]?.date||""))}</strong><span>${changes.length} alterações neste lote</span></div><div class="sync-detail-list">${rows.length?rows.map(change=>`<div class="sync-detail-row"><div><strong>${escapeHtml(change.schoolName)}</strong><small>${escapeHtml(formatDateBR(change.date))} · ${escapeHtml(SHIFT_LABELS[change.shift]||change.shift)}</small></div><span class="sync-before ${STATUS_INFO[change.before]?.cls||"blank"}">${escapeHtml(companionStatusLabel(change.before))}</span><b>→</b><span class="sync-after ${STATUS_INFO[change.after]?.cls||"blank"}">${escapeHtml(companionStatusLabel(change.after))}</span></div>`).join(""):`<div class="assistant-loading">Nenhuma situação mudou neste lote.</div>`}</div>`;}
+async function subscribeSyncRuns(){if(typeof state.unsubSyncRuns==="function")state.unsubSyncRuns();state.unsubSyncRuns=onSnapshot(collection(db,"syncRuns"),snapshot=>{const runs=[];snapshot.forEach(s=>runs.push({id:s.id,...s.data()}));state.syncRuns=runs.sort((a,b)=>syncRunMillis(b)-syncRunMillis(a));if($("#view-ops")?.classList.contains("active"))renderOpsCenter();refreshAssistantStatus();},error=>console.error("Falha ao carregar logs de sincronização:",error));}
+async function applyCompanionChunk(payload){
+  if(!payload||payload.source!=="monitora"||Number(payload.syncVersion||1)<2)return;
+  if(!state.user||!state.profile?.active){showToast("Entre no MFS antes de receber a sincronização.");return;}
+  const month=String(payload.chunkMonth||payload.days?.[0]?.date||"").slice(0,7);
+  if(!/^\d{4}-\d{2}$/.test(month))throw new Error("Mês inválido recebido do Companion.");
+  openSyncModal();if($("#syncResult"))$("#syncResult").innerHTML=`🔄 Aplicando ${monthLabel(month)}...`;
+
+  const records=await getMonthRecordsOnce(month);
+  const working={};Object.entries(records).forEach(([id,r])=>working[id]=clone(r));
+  const changes=[],touchedSchools=new Set(),schoolOps=[],profileOps=[],ignored=[];
+  const metadataById=new Map((Array.isArray(payload.metadata)?payload.metadata:[]).map(meta=>[String(meta.id),meta]));
+
+  const resolveSchool=incoming=>{
+    let schoolId=String(incoming?.id||"");
+    let meta=state.schools[schoolId];
+    if(!meta){const match=findSchoolByName(incoming?.name||"");if(match){schoolId=match.id;meta=match.meta;}}
+    if(!meta&&isAdmin()&&schoolId&&incoming?.name){
+      meta={id:schoolId,name:incoming.name,inep:incoming.inep||"",city:incoming.city||"",area:incoming.area||"",active:true};
+    }
+    return{schoolId,meta};
+  };
+
+  // Grade operacional atual: só é atualizada quando o período termina hoje.
+  if(payload.updateCurrentShifts!==false){
+    for(const [incomingId,codes] of Object.entries(payload.schoolShifts||{})){
+      const metaIncoming=metadataById.get(String(incomingId));
+      const resolved=resolveSchool(metaIncoming||{id:incomingId,name:payload.schoolNames?.[incomingId]||""});
+      if(!resolved.schoolId||!resolved.meta){ignored.push({schoolId:String(incomingId),reason:"escola não reconhecida"});continue;}
+      const shifts=normalizeShiftList((codes||[]).map(code=>companionShift(code)).filter(Boolean));
+      const base={
+        expectedShifts:shifts,
+        expectedShiftsUpdatedAt:serverTimestamp(),
+        expectedShiftsUpdatedBy:state.user.uid,
+        expectedShiftSource:"companion",
+        expectedShiftSyncAt:serverTimestamp()
+      };
+      if(isAdmin()){
+        const source=metaIncoming||resolved.meta;
+        Object.assign(base,{active:resolved.meta.active!==false,name:source.name||resolved.meta.name||"",inep:source.inep||resolved.meta.inep||"",city:source.city||resolved.meta.city||"",area:source.area||resolved.meta.area||"",empresa:source.empresa||resolved.meta.empresa||"",empresaId:source.empresaId??resolved.meta.empresaId??null});
+      }
+      schoolOps.push(batch=>batch.set(doc(db,"schools",resolved.schoolId),base,{merge:true}));
+      if(isAdmin()&&metaIncoming?.director?.name){profileOps.push(batch=>batch.set(doc(db,"schoolProfiles",resolved.schoolId),{schoolId:resolved.schoolId,directorName:metaIncoming.director.name,directorPhone:metaIncoming.director.phone||"",updatedAt:serverTimestamp(),updatedBy:state.user.uid},{merge:true}));}
+    }
+  }
+
+  for(const dayPayload of Array.isArray(payload.days)?payload.days:[]){
+    const date=String(dayPayload.date||"");if(!/^\d{4}-\d{2}-\d{2}$/.test(date)||!date.startsWith(month))continue;
+    const day=Number(date.slice(-2));
+    for(const incoming of Array.isArray(dayPayload.schools)?dayPayload.schools:[]){
+      const {schoolId,meta}=resolveSchool(incoming);
+      if(!schoolId||!meta){ignored.push({schoolId:String(incoming?.id||""),schoolName:incoming?.name||"",date,reason:"escola não reconhecida"});continue;}
+      const current=working[schoolId]||(working[schoolId]={schoolId,month,s:{},r:{},n:{}});
+      const incomingTurns=Array.isArray(incoming.turns)?incoming.turns:[];
+      const incomingShiftSet=new Set(incomingTurns.map(turn=>companionShift(turn.code)).filter(Boolean));
+      // Como o Companion é a fonte principal, registros antigos de turnos que a API não
+      // devolveu para este dia deixam de valer. Mantemos apenas X (não letivo) explícito.
+      for(const staleShift of SHIFT_ORDER){
+        if(incomingShiftSet.has(staleShift))continue;
+        const staleBefore=statusChar(current,staleShift,day);
+        if(!["G","R","J"].includes(staleBefore))continue;
+        setStatusChar(current,staleShift,day,".",month);
+        if(current.r?.[String(day)]?.[staleShift]){
+          delete current.r[String(day)][staleShift];
+          if(!Object.keys(current.r[String(day)]).length)delete current.r[String(day)];
+        }
+        changes.push({date,month,schoolId,schoolName:incoming.name||meta.name||schoolId,shift:staleShift,before:staleBefore,after:".",reason:"turno ausente na fonte Companion"});
+        touchedSchools.add(schoolId);
+      }
+      for(const turn of incomingTurns){
+        const shift=companionShift(turn.code);if(!shift)continue;
+        let after=companionStatusFromTurn(turn);const before=statusChar(current,shift,day);
+        if(before==="X"&&after==="R")after="X";
+        if(before===after)continue;
+        setStatusChar(current,shift,day,after,month);
+        current.r||={};
+        if(after==="J"){
+          current.r[String(day)]||={};
+          current.r[String(day)][shift]=safeReason(turn.justificativa)||`${Number(turn.justificativas||0)} justificativa(s)`;
+        }else if(current.r?.[String(day)]?.[shift]){
+          delete current.r[String(day)][shift];if(!Object.keys(current.r[String(day)]).length)delete current.r[String(day)];
+        }
+        changes.push({date,month,schoolId,schoolName:incoming.name||meta.name||schoolId,shift,before,after,reason:after==="J"?(current.r?.[String(day)]?.[shift]||""):""});
+        touchedSchools.add(schoolId);
+      }
+    }
+  }
+
+  const recordOps=[];
+  touchedSchools.forEach(schoolId=>{const record=working[schoolId];recordOps.push(batch=>batch.set(doc(db,"months",month,"schools",schoolId),{schoolId,month,s:record.s||{},r:record.r||{},n:record.n||{},source:"monitora-companion",sourceRange:`${payload.rangeStart||""}|${payload.rangeEnd||""}`,updatedAt:serverTimestamp(),updatedBy:state.user.uid},{merge:true}));});
+
+  // Em três fases para que as regras do Firestore vejam escolas novas antes de perfis/registros.
+  if(schoolOps.length)await commitWriteOperationsInChunks(schoolOps);
+  if(profileOps.length)await commitWriteOperationsInChunks(profileOps);
+  if(recordOps.length)await commitWriteOperationsInChunks(recordOps);
+
+  await setDoc(doc(db,"months",month),{label:monthLabel(month),lastSource:"monitora-companion",lastCompanionSyncAt:serverTimestamp(),lastCompanionRange:`${formatDateBR(payload.rangeStart||"")} → ${formatDateBR(payload.rangeEnd||"")}`,updatedAt:serverTimestamp(),updatedBy:state.user.uid},{merge:true});
+
+  const parts=[];const size=220;if(!changes.length)parts.push([]);else for(let i=0;i<changes.length;i+=size)parts.push(changes.slice(i,i+size));
+  for(let i=0;i<parts.length;i++){
+    const docId=`${payload.runId||Date.now()}_${month}_${String(i+1).padStart(2,"0")}`;
+    await setDoc(doc(db,"syncRuns",docId),{
+      runId:payload.runId||docId,month,part:i+1,parts:parts.length,rangeStart:payload.rangeStart||"",rangeEnd:payload.rangeEnd||"",mode:payload.mode||"manual",source:"monitora-companion",schoolCount:Number(payload.schoolCount||0),changeCount:changes.length,ignoredCount:ignored.length,changes:parts[i],createdAt:serverTimestamp(),createdBy:state.user.uid,createdByEmail:state.user.email||""
+    },{merge:true});
+  }
+  renderIncomingSyncDetails(changes,payload);
+  if(month===state.month)subscribeMonthRecords(month);
+  if($("#opsDate")?.value?.startsWith(month))renderOpsCenter();
+  refreshAssistantStatus();
+  showToast(`${monthLabel(month)}: ${changes.length} alteração(ões) sincronizada(s).`);
+}
+async function receiveCompanionSync(payload){
+  const key=`${payload?.runId||"run"}|${payload?.chunkMonth||payload?.rangeEnd||"month"}|${payload?.chunkIndex||1}`;
+  if(companionProcessedChunks.has(key))return;
+  companionProcessedChunks.set(key,"pending");
+  companionApplyChain=companionApplyChain.catch(()=>{}).then(()=>applyCompanionChunk(payload));
+  try{
+    await companionApplyChain;
+    companionProcessedChunks.set(key,Date.now());
+    if(companionProcessedChunks.size>80){
+      const done=[...companionProcessedChunks.entries()].filter(([,value])=>typeof value==="number").sort((a,b)=>a[1]-b[1]);
+      done.slice(0,Math.max(0,done.length-50)).forEach(([oldKey])=>companionProcessedChunks.delete(oldKey));
+    }
+  }catch(error){
+    companionProcessedChunks.delete(key);
+    console.error("Companion sync:",error);
+    showToast(error.message||"Falha ao aplicar sincronização do Companion.");
+  }
+}
+function bindCompanionBridge(){const handlePayload=payload=>{if(payload?.source==="monitora")receiveCompanionSync(payload);};document.addEventListener("mfs-companion-sync",event=>handlePayload(event.detail));window.addEventListener("message",event=>{if(event.origin!==window.location.origin)return;const data=event.data;if(data?.source==="mfs-companion"&&data.type==="SYNC_DATA")handlePayload(data.payload);});}
+function openSyncModal(){$("#syncMonitoraModal")?.classList.add("open");}
+function closeSyncModal(){$("#syncMonitoraModal")?.classList.remove("open");}
+
+function bindEvents() {
+  $("#syncMonitoraButton")?.addEventListener("click",openSyncModal);
+  $("#closeSyncModal")?.addEventListener("click",closeSyncModal);
+  $("#cancelSync")?.addEventListener("click",closeSyncModal);
+  $("#googleLoginButton")?.addEventListener("click",async()=>{
+    try { const provider=new GoogleAuthProvider(); provider.setCustomParameters({prompt:"select_account"}); await signInWithPopup(auth,provider); }
+    catch(error){console.error(error);showToast("Não foi possível entrar com Google.");}
+  });
+  $("#pendingLogoutButton")?.addEventListener("click",()=>firebaseSignOut(auth));
+  $("#userMenuButton")?.addEventListener("click",()=>{ if(confirm("Deseja sair do MFS?")) firebaseSignOut(auth); });
+  $("#menuToggle")?.addEventListener("click",()=>$("#sidebar").classList.toggle("open"));
+  $$(".nav-button").forEach(button=>button.addEventListener("click",()=>switchView(button.dataset.view)));
+  $$('[data-go-view]').forEach(button=>button.addEventListener('click',()=>switchView(button.dataset.goView)));
+  $("#monthSelect")?.addEventListener("change",event=>{state.month=event.target.value;subscribeMonthRecords(state.month);});
+  $("#schoolHistorySelect")?.addEventListener("change",event=>{ state.schoolHistoryId=event.target.value; state.schoolHistoryRecords={}; loadSchoolHistory(state.schoolHistoryId); });
+  $("#refreshSchoolHistory")?.addEventListener("click",()=>loadSchoolHistory(state.schoolHistoryId));
+  $("#schoolHistoryProfile")?.addEventListener("click",()=>{ if(state.schoolHistoryId) openSchoolProfile(state.schoolHistoryId); });
+  $("#schoolHistoryMonths")?.addEventListener("click",event=>{const button=event.target.closest("[data-edit-status]");if(button){if(Date.now()<state.suppressStatusClickUntil)return;openStatusEditor(button.dataset.schoolId,button.dataset.day,button.dataset.shift,button.dataset.month||state.month);}});
+  $("#schoolHistoryMonths")?.addEventListener("pointerdown",event=>{const button=event.target.closest('.status-chip[data-status-char="R"]');if(button)beginPendingDrag(event,button);});
+  $("#schoolHistoryMonths")?.addEventListener("pointerover",event=>{const button=event.target.closest('.status-chip[data-status-char="R"]');if(button)movePendingDrag(button);});
+  $("#schoolSearch")?.addEventListener("input",event=>{
+    state.search=event.target.value;
+    clearTimeout(monitorSearchTimer);
+    monitorSearchTimer=setTimeout(()=>renderMonitor(),110);
+  });
+  $("#shiftFilter")?.addEventListener("change",event=>{state.shift=event.target.value;renderMonitor();});
+  $("#statusFilter")?.addEventListener("change",event=>{state.status=event.target.value;renderMonitor();});
+  $("#schoolList")?.addEventListener("click",event=>{
+    const historyButton=event.target.closest("[data-school-history]");
+    if(historyButton){openSchoolHistory(historyButton.dataset.schoolHistory);return;}
+    const profileButton=event.target.closest("[data-school-profile]");
+    if(profileButton){openSchoolProfile(profileButton.dataset.schoolProfile);return;}
+    const button=event.target.closest("[data-edit-status]");
+    if(button){if(Date.now()<state.suppressStatusClickUntil)return;openStatusEditor(button.dataset.schoolId,button.dataset.day,button.dataset.shift,button.dataset.month||state.month);}
+  });
+  $("#schoolList")?.addEventListener("pointerdown",event=>{const button=event.target.closest('.status-chip[data-status-char="R"]');if(button)beginPendingDrag(event,button);});
+  $("#schoolList")?.addEventListener("pointerover",event=>{const button=event.target.closest('.status-chip[data-status-char="R"]');if(button)movePendingDrag(button);});
+  document.addEventListener("pointerup",finishPendingDrag);
+  $("#closeEditor")?.addEventListener("click",closeStatusEditor);
+  $("#cancelEditor")?.addEventListener("click",closeStatusEditor);
+  $("#statusModal")?.addEventListener("click",event=>{if(event.target.id==="statusModal")closeStatusEditor();});
+  $("#editorStatus")?.addEventListener("change",updateEditorHint);
+  $("#saveEditor")?.addEventListener("click",saveStatusEditor);
+
+  $("#opsDate")?.addEventListener("change",event=>{state.opsDate=event.target.value;renderOpsCenter();});
+  $("#opsShift")?.addEventListener("change",event=>{state.opsShift=event.target.value;renderOpsCenter();});
+  $("#refreshOps")?.addEventListener("click",renderOpsCenter);
+  $("#opsSyncButton")?.addEventListener("click",openSyncModal);
+  $("#copyAllOpsCharges")?.addEventListener("click",copyAllOpsCharges);
+  $("#openOpsFromSync")?.addEventListener("click",()=>{closeSyncModal();switchView("ops");});
+  $$('[data-ops-charge-view]').forEach(button=>button.addEventListener("click",()=>{state.opsChargeView=button.dataset.opsChargeView;sessionStorage.setItem("mfs-ops-charge-view",state.opsChargeView);renderOpsCenter();}));
+  $("#view-ops")?.addEventListener("click",event=>{const charge=event.target.closest("[data-ops-charge-index]");if(charge){const group=state.opsChargeGroups[Number(charge.dataset.opsChargeIndex)];if(group)copyText(chargeMessage(group,$("#opsDate").value));return;}const schoolCharge=event.target.closest("[data-ops-charge-school]");if(schoolCharge){const group=state.opsChargeGroups.find(g=>g.id===schoolCharge.dataset.opsChargeSchool);if(group)copyText(chargeMessage(group,$("#opsDate").value));return;}const profile=event.target.closest("[data-school-profile]");if(profile)openSchoolProfile(profile.dataset.schoolProfile);});
+
+  $("#assistantTopButton")?.addEventListener("click",()=>switchView("assistant"));
+  $("#refreshAssistantButton")?.addEventListener("click",refreshAssistantStatus);
+  $("#notificationButton")?.addEventListener("click",requestBrowserNotifications);
+  $("#waterDoneButton")?.addEventListener("click",registerWater);
+  $("#waterIntervalSelect")?.addEventListener("change",event=>saveAssistantSetting({waterIntervalMinutes:Number(event.target.value)}));
+  $("#addTaskButton")?.addEventListener("click",addTask);
+  $("#taskTitleInput")?.addEventListener("keydown",event=>{if(event.key==="Enter")addTask();});
+  $("#taskList")?.addEventListener("click",event=>{const toggle=event.target.closest("[data-task-toggle]");if(toggle){toggleTask(toggle.dataset.taskToggle);return;}const del=event.target.closest("[data-task-delete]");if(del)deleteTaskById(del.dataset.taskDelete);});
+  $("#addEventButton")?.addEventListener("click",addAssistantEvent);
+  $("#bulkChargeButton")?.addEventListener("click",copyBulkCharges);
+  $("#bulkApplyButton")?.addEventListener("click",applyBulkStatus);
+  $("#bulkClearButton")?.addEventListener("click",clearBulkSelection);
+  $("#closeSchoolProfile")?.addEventListener("click",closeSchoolProfile);
+  $("#cancelSchoolProfile")?.addEventListener("click",closeSchoolProfile);
+  $("#saveSchoolProfile")?.addEventListener("click",saveSchoolProfile);
+  $("#schoolProfileModal")?.addEventListener("click",event=>{if(event.target.id==="schoolProfileModal")closeSchoolProfile();});
+  $$(".profile-tab").forEach(button=>button.addEventListener("click",()=>{$$(".profile-tab").forEach(x=>x.classList.toggle("active",x===button));$$(".profile-tab-panel").forEach(panel=>panel.classList.toggle("active",panel.dataset.profilePanel===button.dataset.profileTab));}));
+  $("#unlockVaultButton")?.addEventListener("click",ensureVaultForProfile);
+  $("#addCredentialButton")?.addEventListener("click",async()=>{if(!(await ensureVaultForProfile()))return;syncCredentialDraftFromDom();state.schoolCredentials.push({name:"",url:"",username:"",password:""});renderCredentials();});
+  $("#credentialList")?.addEventListener("click",event=>{const row=event.target.closest(".credential-row");if(!row)return;syncCredentialDraftFromDom();const index=Number(row.dataset.credIndex);if(event.target.closest("[data-remove-credential]")){state.schoolCredentials.splice(index,1);renderCredentials();return;}if(event.target.closest("[data-copy-user]")){copyText(state.schoolCredentials[index]?.username||"");return;}if(event.target.closest("[data-copy-pass]")){copyText(state.schoolCredentials[index]?.password||"");return;}if(event.target.closest("[data-open-credential]")){const url=state.schoolCredentials[index]?.url;if(url)window.open(url,"_blank","noopener,noreferrer");}});
+  $("#directorWhatsappButton")?.addEventListener("click",()=>openWhatsapp($("#profileDirectorPhone").value));
+  $("#operatorWhatsappButton")?.addEventListener("click",()=>openWhatsapp($("#profileOperatorPhone").value));
+  $("#copyAnyDeskButton")?.addEventListener("click",()=>copyText($("#profileAnyDesk").value));
+
+  $("#refreshUsers")?.addEventListener("click",loadUserManagement);
+  document.addEventListener("keydown",event=>{if(event.key!=="Escape")return;if($("#statusModal")?.classList.contains("open"))closeStatusEditor();if($("#schoolProfileModal")?.classList.contains("open"))closeSchoolProfile();});
+}
+
+bindEvents();
+bindCompanionBridge();
+initCustomSelectSystem();
+initMotionInteractions();
+startFirebase().catch(error=>{console.error(error);showOnlyGate("configGate");});
