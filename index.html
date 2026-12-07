@@ -11,7 +11,7 @@
 <link href="favicon.svg?v=0.7.1" rel="icon" type="image/svg+xml"/>
 <link href="favicon-64.png?v=0.7.1" rel="icon" sizes="64x64" type="image/png"/>
 <link href="apple-touch-icon.png?v=0.7.1" rel="apple-touch-icon"/>
-<link href="style.css?v=1.0.1" rel="stylesheet"/>
+<link href="style.css?v=1.1.0" rel="stylesheet"/>
 </head>
 <body>
 <div aria-hidden="true" class="motion-scene">
@@ -104,7 +104,7 @@
 </nav>
 <div class="sidebar-bottom">
 <div class="storage-chip"><span class="pulse-dot"></span><div><strong>Cloud Firestore</strong><small>Sincronização protegida</small></div></div>
-<div class="version">MFS v1.0.1 · Companion First</div>
+<div class="version">MFS v1.1.0 · Companion</div>
 </div>
 </aside>
 <div class="workspace">
@@ -145,14 +145,14 @@
 </div>
 <div class="summary-grid" id="summaryGrid"></div>
 <div class="section-head">
-<div><p class="eyebrow">Escolas</p><h3>Calendário de frequência</h3><p class="muted">Clique em qualquer turno para editar. Para ações em massa, segure e arraste sobre blocos vermelhos pendentes.</p></div>
+<div><p class="eyebrow">Escolas</p><h3>Calendário de frequência</h3><p class="muted">Clique em um turno para ver os detalhes. Para selecionar pendências, segure e arraste sobre os marcadores.</p></div>
 <div class="legend"><span><i class="swatch sent"></i> Frequência</span><span><i class="swatch pending"></i> Pendente</span><span><i class="swatch justified"></i> Justificada</span><span><i class="swatch no-school"></i> Não letivo</span><span><i class="swatch blank"></i> Sem registro</span></div>
 </div>
 <div class="result-meta" id="resultMeta"></div>
 <div class="school-list" id="schoolList"></div>
 </section><section class="view" data-view-panel="ops" id="view-ops">
 <div class="hero-row"><div><p class="eyebrow">Operação & logs</p><h2>Kanban de frequência</h2><p class="muted">Situação consolidada pelo MFS Companion. Pendências, conclusões, justificativas, cobranças e alterações em um só lugar.</p></div><div class="source-badge">Companion · fonte principal</div></div>
-<div class="card ops-toolbar"><div class="field"><label for="opsDate">Data</label><input id="opsDate" type="date"/></div><div class="field"><label for="opsShift">Turno</label><select id="opsShift"><option value="TODOS">Todos</option><option value="manha">Manhã</option><option value="integral">Integral</option><option value="tarde">Tarde</option><option value="noite">Noite</option></select></div><button class="button ghost" id="refreshOps" type="button">Atualizar</button><button class="button primary" id="opsSyncButton" type="button">🔄 Sincronizar Monitora</button></div>
+<div class="card ops-toolbar"><div class="field"><label for="opsDate">Data</label><input id="opsDate" type="date"/></div><div class="field"><label for="opsShift">Turno</label><select id="opsShift"><option value="TODOS">Todos</option><option value="manha">Manhã</option><option value="integral">Integral</option><option value="tarde">Tarde</option><option value="noite">Noite</option></select></div><button class="button ghost" id="refreshOps" type="button">Atualizar</button><button class="button ghost" id="exportNativeReports" type="button">Baixar relatórios</button><button class="button primary" id="opsSyncButton" type="button">🔄 Sincronizar Monitora</button></div>
 <div class="ops-summary" id="opsSummary"></div>
 <div class="ops-kanban" id="opsKanban"><section class="card kanban-column"><header><span class="kanban-dot pending"></span><div><strong>Pendentes</strong><small id="opsPendingCount">0</small></div></header><div class="kanban-list" id="opsPendingList"></div></section><section class="card kanban-column"><header><span class="kanban-dot sent"></span><div><strong>Concluídas</strong><small id="opsDoneCount">0</small></div></header><div class="kanban-list" id="opsDoneList"></div></section><section class="card kanban-column"><header><span class="kanban-dot justified"></span><div><strong>Justificadas</strong><small id="opsJustifiedCount">0</small></div></header><div class="kanban-list" id="opsJustifiedList"></div></section></div>
 <section class="card charge-card ops-charge-card"><div class="charge-head"><div><p class="eyebrow">Cobranças</p><h3 id="opsChargeTitle">Pendências do dia</h3><p class="muted" id="opsChargeSubtitle">As mensagens são geradas a partir da situação recebida pelo Companion.</p></div><div class="charge-actions"><div class="view-switch"><button class="view-switch-button active" data-ops-charge-view="cards" type="button">▦ <span>Cards</span></button><button class="view-switch-button" data-ops-charge-view="list" type="button">☷ <span>Lista</span></button></div><button class="button ghost" id="copyAllOpsCharges" type="button">Copiar todas</button></div></div><div class="charge-list charge-view-cards" id="opsChargeList"></div></section>
@@ -163,7 +163,7 @@
 <div>
 <p class="eyebrow">Visão individual</p>
 <h2>Histórico da escola</h2>
-<p class="muted">Consulte e edite uma unidade isoladamente em todos os meses. Clique para ajustar ou arraste pendências para ações em massa.</p>
+<p class="muted">Consulte os calendários mensais e abra o relatório da escola para cobranças, ajustes e liberações.</p>
 </div>
 <div class="source-badge">Escola · histórico interativo</div>
 </div>
@@ -174,6 +174,7 @@
 </div>
 <button class="button ghost" disabled="" id="schoolHistoryProfile" type="button">Perfil da escola</button>
 <button class="button ghost" id="refreshSchoolHistory" type="button">Atualizar histórico</button>
+<button class="button ghost" id="schoolHistoryReport" type="button" hidden>Relatório e ajustes</button>
 </div>
 <div class="school-history-header" id="schoolHistoryHeader">
 <article class="card history-empty-card">
@@ -273,7 +274,7 @@
 <header class="modal-header"><div><p class="eyebrow">Edição manual</p><h3 id="editorTitle">Atualizar frequência</h3></div><button aria-label="Fechar" class="modal-close" id="closeEditor" type="button">×</button></header>
 <div class="editor-context"><div><span>Escola</span><strong id="editorSchool">—</strong></div><div><span>Data</span><strong id="editorDate">—</strong></div><div><span>Turno</span><strong id="editorShift">—</strong></div></div>
 <div class="modal-body">
-<div class="field"><label for="editorStatus">Situação</label><select id="editorStatus"><option value="G">Com frequência</option><option value="R">Pendente</option><option value="J">Justificada</option><option value="X">Não letivo</option><option value=".">Sem registro</option></select></div>
+<div class="field"><label for="editorStatus">Situação</label><select id="editorStatus"><option value="G">Com frequência</option><option value="R">Frequência pendente</option><option value="B" hidden>Falta de frequência justificada pelo técnico</option><option value="J">Frequência justificada pela escola</option><option value="X">Não letivo</option><option value=".">Sem registro</option></select></div>
 <div class="field"><label for="editorReason">Motivo / observação</label><textarea id="editorReason" placeholder="Ex.: Falta de energia, atividade pedagógica, ajuste manual..." rows="4"></textarea><p class="field-help" id="editorHint">A observação é opcional.</p></div>
 </div>
 <footer class="modal-footer"><button class="button ghost" id="cancelEditor" type="button">Cancelar</button><button class="button primary" id="saveEditor" type="button">Salvar alteração</button></footer>
@@ -314,15 +315,29 @@
 <div class="modal-accent"></div>
 <header class="modal-header"><div><p class="eyebrow">MFS Companion</p><h3>Sync Monitora</h3></div><button class="modal-close" id="closeSyncModal" type="button">×</button></header>
 <div class="modal-body">
-<p class="muted">Abra o Monitora em outra aba e use o <strong>MFS Companion</strong>. Os dados são aplicados ao MFS e cada mudança é registrada nos logs.</p>
-<div class="sync-result" id="syncResult">Aguardando sincronização do Companion...</div>
-<div class="sync-companion-preview" hidden="" id="companionSyncPreview"></div>
+<p class="muted">Deixe a página inicial do Monitora aberta. O Companion traz o resultado para os calendários e para a central do MFS.</p>
+<p class="muted"><a href="downloads/mfs-companion-opera-v0.6.2.zip" download>Baixar o novo MFS Companion para Opera GX</a></p>
+<div class="field"><label for="syncCompanionId">ID do Companion</label><input id="syncCompanionId" type="text" maxlength="32" autocomplete="off" spellcheck="false"></div>
+<div class="editor-context"><div class="field"><label for="syncFrom">Data inicial</label><input id="syncFrom" type="date"></div><div class="field"><label for="syncTo">Data final</label><input id="syncTo" type="date"></div></div>
+<div class="sync-result" id="syncResult" role="status">Escolha o período da consulta.</div>
 </div>
-<footer class="modal-footer"><button class="button ghost" id="cancelSync" type="button">Fechar</button><button class="button primary" id="openOpsFromSync" type="button">Abrir central operacional</button></footer>
+<footer class="modal-footer"><button class="button ghost" id="cancelSync" type="button">Fechar</button><button class="button ghost" id="stopNativeSync" type="button" hidden>Parar consulta</button><button class="button primary" id="startNativeSync" type="button">Consultar escolas</button></footer>
+</div>
+</div>
+<div aria-hidden="true" class="modal-backdrop" id="nativeReportModal">
+<div class="status-modal sync-modal" role="dialog" aria-modal="true" aria-labelledby="nativeReportTitle">
+<div class="modal-accent"></div>
+<header class="modal-header"><div><h3 id="nativeReportTitle">Relatório da escola</h3><p class="muted" id="nativeReportSchool"></p></div><button class="modal-close" id="closeNativeReport" type="button" aria-label="Fechar">×</button></header>
+<div class="modal-body" id="nativeReportBody"></div>
+<footer class="modal-footer" id="nativeReportActions"></footer>
 </div>
 </div>
 <div aria-live="polite" class="toast" id="toast" role="status"></div>
 <script src="firebase-config.js?v=1.0.1"></script>
-<script src="app.js?v=1.0.1" type="module"></script>
+<script src="companion/core.js?v=0.6.2"></script>
+<script src="companion/attendance-core.js?v=0.6.2"></script>
+<script src="companion/attendance-image.js?v=0.6.2"></script>
+<script src="mfs-attendance-model.js?v=0.6.2"></script>
+<script src="app.js?v=1.1.0" type="module"></script>
 </body>
 </html>

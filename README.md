@@ -1,7 +1,15 @@
-# MFS v1.0.1 · Status Fix
+# MFS Mobi
 
-Correção defensiva para a sincronização Companion.
+O painel está em [vilhenach.github.io/mfs-mobi](https://vilhenach.github.io/mfs-mobi/).
 
-Se o payload indicar `aulaRegistrada = true`, o MFS força o status `G` (Com frequência), mesmo que um status `J` incorreto venha no pacote.
+O MFS mantém as telas de Acompanhamento, Operação & logs, Histórico da escola, Assistente e Usuários. O MFS Companion alimenta os calendários e os indicadores dessas telas a partir da sessão aberta do Monitora.
 
-Depois da atualização, ressincronize os períodos afetados para corrigir os registros já salvos.
+## Consultar frequência
+
+1. [Baixe o Companion 0.6.2 para Opera GX](https://vilhenach.github.io/mfs-mobi/downloads/mfs-companion-opera-v0.6.2.zip). Se a extensão já estiver instalada, atualize na mesma pasta e recarregue para conservar o histórico.
+2. Deixe aberta a página inicial do Monitora, com os filtros de escola e GRE limpos. Pelo botão **Abrir MFS Mobi** nas opções da extensão, acesse o site e entre com seu acesso de sempre.
+3. No painel do MFS, clique em **Sync Monitora**, escolha as datas e inicie a consulta. O Companion percorre as escolas e o MFS atualiza suas telas à medida que recebe os resultados.
+
+Em **Histórico da escola**, use **Relatório e ajustes** para gerar cobrança, SQL, PNG e registrar liberações já aplicadas. Em **Operação & logs** ficam o Kanban, as mudanças de status e a opção de baixar os relatórios das escolas.
+
+O Companion atualiza a lista ativa quando a página inicial devolve a lista completa. Atribuições anteriores são preservadas em consultas parciais, e o histórico local permanece guardado quando uma escola sai da lista. Perfis, tarefas, eventos, cofre e calendários históricos continuam no Firebase original. Os novos resultados de leitura e as liberações do Companion ficam no perfil do navegador.

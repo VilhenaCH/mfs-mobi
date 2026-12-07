@@ -457,3 +457,11 @@ body.monitor-performance-mode .storage-chip .pulse-dot{animation:none!important}
 .sync-log-shift-group{display:grid;gap:7px;padding:10px;border:1px solid rgba(135,110,160,.16);border-radius:14px;background:rgba(10,8,15,.35)}.sync-log-shift-group+ .sync-log-shift-group{margin-top:10px}.sync-log-shift-group>header{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:2px 3px 7px;border-bottom:1px solid rgba(135,110,160,.12)}.sync-log-shift-group>header strong{font-size:11px;color:#d9cce6}.sync-log-shift-group>header span{font-size:9px;color:var(--muted)}
 
 .charge-card{padding:18px}
+.status-chip.technician-status { outline: 1px dashed #ffe1a4; outline-offset: 1px; }
+#syncMonitoraModal .editor-context { grid-template-columns: repeat(2,minmax(0,1fr)); }
+#nativeReportModal .status-modal { max-height: 90vh; overflow-y: auto; }
+#nativeReportModal .modal-footer { flex-wrap: wrap; }
+#nativeReportModal canvas { width: 100%; height: auto; }
+.native-report-list { margin: 0; padding-left: 20px; }
+.native-release-row { display: flex; align-items: center; gap: .6rem; }
+.native-report-text { width: 100%; resize: vertical; }
