@@ -156,7 +156,7 @@
     return [
       "Olá, equipe da escola " + school.name + "!",
       "",
-      "Pedimos a conferência e a regularização dos registros de frequência abaixo no Monitora:",
+      "Pedimos a conferência e a regularização dos registros de frequência abaixo no Mobieduca:",
       ...[...dates].map(([date,turns]) => "• " + formatDate(date) + " — " + turns.join(", ")),
       "",
       "Ficamos à disposição."

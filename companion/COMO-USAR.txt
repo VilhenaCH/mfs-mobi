@@ -1,4 +1,4 @@
-MFS COMPANION — MONITORA | versão 0.6.4
+MFS COMPANION — MONITORA | versão 0.6.5
 
 INSTALAÇÃO NO OPERA GX
 1. Pare qualquer lote ou consulta em andamento.

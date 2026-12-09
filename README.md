@@ -6,7 +6,7 @@ O MFS mantém as telas de Acompanhamento, Operação & logs, Histórico da escol
 
 ## Consultar frequência
 
-1. [Baixe o Companion 0.6.4 para Opera GX](https://vilhenach.github.io/mfs-mobi/downloads/mfs-companion-opera-v0.6.4.zip). Se a extensão já estiver instalada, atualize na mesma pasta e recarregue para conservar o histórico.
+1. [Baixe o Companion 0.6.5 para Opera GX](https://vilhenach.github.io/mfs-mobi/downloads/mfs-companion-opera-v0.6.5.zip). Se a extensão já estiver instalada, atualize na mesma pasta e recarregue para conservar o histórico.
 2. Deixe aberta a página inicial do Monitora, com os filtros de escola e GRE limpos. Pelo botão **Abrir MFS Mobi** nas opções da extensão, acesse o site e entre com seu acesso de sempre.
 3. No painel do MFS, clique em **Sync Monitora**, escolha as datas e inicie a consulta. O Companion aguarda a lista completa e tenta novamente as escolas com leitura incompleta. A sincronização termina quando o calendário de todo o período foi confirmado para cada escola. O MFS atualiza suas telas à medida que recebe os resultados.
 

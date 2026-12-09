@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "MFS Companion — Monitora",
-  "version": "0.6.4",
+  "version": "0.6.5",
   "description": "Consulta o Monitora, atualiza as escolas do MFS Mobi e reúne frequência, cobranças e liberações.",
   "permissions": ["storage"],
   "host_permissions": ["https://monitora.mobieduca.me/*"],
