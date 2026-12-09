@@ -1430,20 +1430,36 @@ function resetSchoolHistory() {
   state.schoolHistoryRequest++;
 }
 
-function schoolAdjustmentCount(id) {
+function schoolCardSummary(id) {
   const model = state.nativeSnapshot;
-  const report = model?.schools?.[id]?.report;
+  const ledger = model?.schools?.[id];
+  const report = ledger?.report;
   const run = model?.run;
   const outcome = run?.outcomes?.[id];
-  if (outcome?.error) return {text:run.finishedAt ? "Consulta incompleta" : "Aguardando nova leitura",count:0};
-  if (!outcome && run?.startedAt && !run.finishedAt && run.schools?.some(school => school.id === id)) return {text:"A consultar",count:0};
-  const record = state.records[id];
-  const marks = record ? Object.values(record.s || {}).join("") : "";
-  const count = report ? report.pending.length : [...marks].filter(ch => ch === "R" || ch === "B").length;
-  const incomplete = outcome?.missing?.length || model?.schools?.[id]?.lastScan?.unknown;
-  if (!count && incomplete) return {text:"Leitura parcial",count};
-  if (!report && !/[GRBJX]/.test(marks)) return {text:"Aguardando leitura",count};
-  return {text:count ? count + (count === 1 ? " turno para ajuste" : " turnos para ajuste") : "Sem turnos para ajuste",count};
+  if (outcome?.error) return {note:run.finishedAt ? "Consulta incompleta" : "Aguardando nova leitura"};
+  if (!outcome && run?.startedAt && !run.finishedAt && run.schools?.some(school => school.id === id)) return {note:"A consultar"};
+  const incomplete = report?.missing?.length || outcome?.missing?.length || ledger?.lastScan?.unknown;
+  const days = new Map();
+  const track = (day,released) => days.set(day,days.get(day) !== false && Boolean(released));
+  if (report) {
+    const A = globalThis.MonitoraAttendance;
+    for (const item of report.pending) track(item.date,ledger.releases?.[A.entryKey(item)]);
+  } else {
+    const history = state.records[id];
+    const shifts = Object.entries(history?.s || {}).filter(([,marks]) => typeof marks === "string");
+    if (!shifts.some(([,marks]) => /[GRBJX]/.test(marks))) {
+      return {note:incomplete ? "Leitura parcial" : "Aguardando leitura"};
+    }
+    for (const [shift,marks] of shifts) {
+      for (let index = 0; index < marks.length; index++) {
+        if ("RB".includes(marks[index])) track(index + 1,history.releases?.[index + 1]?.[shift]);
+      }
+    }
+  }
+  const released = [...days.values()].filter(Boolean).length;
+  const pending = days.size - released;
+  const tone = pending ? "has-pending" : incomplete ? "" : released ? "all-released" : "is-clear";
+  return {tone,pending,released,note:incomplete ? "Leitura parcial" : ""};
 }
 
 function renderSchoolDirectory() {
@@ -1459,12 +1475,21 @@ function renderSchoolDirectory() {
   $("#schoolDirectoryCount").textContent = (search ? matching.length + " de " : "") + schools.length
     + (schools.length === 1 ? " escola" : " escolas");
   const cards = matching.map(school => {
-    const status = schoolAdjustmentCount(school.id);
+    const status = schoolCardSummary(school.id);
     const item = schoolElement("li");
-    const button = schoolElement("button",null,"school-directory-card" + (status.count ? " has-pending" : ""));
+    const button = schoolElement("button",null,"school-directory-card");
+    if (status.tone) button.classList.add(status.tone);
     button.type = "button";
     button.dataset.schoolHistory = school.id;
-    button.append(schoolElement("strong",school.name || school.id),schoolElement("span",status.text));
+    const summary = schoolElement("div",null,"school-card-summary");
+    if (status.pending !== undefined) {
+      const pending = status.pending + (status.pending === 1 ? " dia pendente de liberação" : " dias pendentes de liberação");
+      const released = status.released + (status.released === 1 ? " dia liberado para ajuste" : " dias liberados para ajuste");
+      summary.append(schoolElement("span",pending,"school-card-pending-days"),
+        schoolElement("span",released,status.released ? "school-card-released-days" : ""));
+    }
+    if (status.note) summary.append(schoolElement("span",status.note));
+    button.append(schoolElement("strong",school.name || school.id),summary);
     item.append(button);
     return item;
   });

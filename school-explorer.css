@@ -25,6 +25,8 @@
   list-style: none;
 }
 .school-directory-card {
+  --release-blue: #83baff;
+  --clear-green: #75dc95;
   display: grid;
   grid-template-rows: 1fr auto;
   gap: 12px;
@@ -33,23 +35,39 @@
   min-height: 112px;
   border: 1px solid var(--line);
   border-top-width: 3px;
+  border-top-color: var(--school-card-tone,var(--line));
   border-radius: 12px;
   background: var(--panel);
+  background: color-mix(in srgb,var(--panel),var(--school-card-tone,var(--panel)) 7%);
   color: var(--text);
   cursor: pointer;
   text-align: left;
   padding: 14px;
 }
-.school-directory-card:hover { background: var(--panel-2); border-color: var(--accent); }
-.school-directory-card.has-pending { border-top-color: var(--pending); }
+.school-directory-card:hover {
+  background: var(--panel-2);
+  border-color: var(--accent);
+  border-top-color: var(--school-card-tone,var(--accent));
+}
+.school-directory-card.has-pending { --school-card-tone: var(--pending); }
+.school-directory-card.all-released { --school-card-tone: var(--release-blue); }
+.school-directory-card.is-clear { --school-card-tone: var(--clear-green); }
 .school-directory-card strong { font-size: 15px; line-height: 1.25; overflow-wrap: anywhere; }
-.school-directory-card span {
+.school-card-summary {
+  display: grid;
+  gap: 4px;
   border-top: 1px solid var(--line);
   padding-top: 9px;
   color: var(--muted);
   font-size: 13px;
+  font-variant-numeric: tabular-nums;
 }
-.school-directory-card.has-pending span { color: var(--pending); font-weight: 700; }
+.school-directory-card.has-pending .school-card-pending-days,
+.school-directory-card.is-clear .school-card-pending-days {
+  color: var(--school-card-tone);
+  font-weight: 700;
+}
+.school-card-released-days { color: var(--release-blue); font-weight: 700; }
 .school-back { margin-bottom: 14px; }
 .school-back::before {
   content: "";
