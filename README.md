@@ -6,10 +6,10 @@ O MFS mantém as telas de Acompanhamento, Operação & logs, Histórico da escol
 
 ## Consultar frequência
 
-1. [Baixe o Companion 0.6.3 para Opera GX](https://vilhenach.github.io/mfs-mobi/downloads/mfs-companion-opera-v0.6.3.zip). Se a extensão já estiver instalada, atualize na mesma pasta e recarregue para conservar o histórico.
+1. [Baixe o Companion 0.6.4 para Opera GX](https://vilhenach.github.io/mfs-mobi/downloads/mfs-companion-opera-v0.6.4.zip). Se a extensão já estiver instalada, atualize na mesma pasta e recarregue para conservar o histórico.
 2. Deixe aberta a página inicial do Monitora, com os filtros de escola e GRE limpos. Pelo botão **Abrir MFS Mobi** nas opções da extensão, acesse o site e entre com seu acesso de sempre.
-3. No painel do MFS, clique em **Sync Monitora**, escolha as datas e inicie a consulta. O Companion percorre as escolas e o MFS atualiza suas telas à medida que recebe os resultados.
+3. No painel do MFS, clique em **Sync Monitora**, escolha as datas e inicie a consulta. O Companion aguarda a lista completa e tenta novamente as escolas com leitura incompleta. A sincronização termina quando o calendário de todo o período foi confirmado para cada escola. O MFS atualiza suas telas à medida que recebe os resultados.
 
-Em **Escolas**, busque uma unidade e abra o cartão para ver seu calendário mensal, as pendências e as liberações. Em **Imagem do calendário**, use **Somente meses com pendências** para exportar o PNG desse recorte. Em **Operação & logs** ficam o Kanban, as mudanças de status e a opção de baixar os relatórios das escolas.
+Em **Escolas**, busque uma unidade e abra o cartão para ver seu calendário mensal, as pendências e as liberações. Em **Imagem do calendário**, use **Somente meses com pendências** e passe pelos meses com **Anterior** e **Próximo**. Baixe um PNG vertical por mês para anexar à cobrança no WhatsApp. Em **Operação & logs** ficam o Kanban, as mudanças de status e a opção de baixar os relatórios das escolas.
 
 O Companion atualiza a lista ativa quando a página inicial devolve a lista completa. Atribuições anteriores são preservadas em consultas parciais, e o histórico local permanece guardado quando uma escola sai da lista. Perfis, tarefas, eventos, cofre e calendários históricos continuam no Firebase original. Os novos resultados de leitura e as liberações do Companion ficam no perfil do navegador.

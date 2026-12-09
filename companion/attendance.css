@@ -117,6 +117,8 @@ textarea.code { font: .84rem/1.65 Consolas,"Courier New",monospace; }
 #output-status:empty, #image-status:empty { display:none; }
 #output form { margin-top:.8rem; }
 .image-actions { display:flex; justify-content:space-between; align-items:end; flex-wrap:wrap; gap:.5rem; margin:.8rem 0; }
+.image-pages { align-items:center; margin-bottom:.6rem; }
+.image-pages[hidden] { display:none; }
 .image-preview { background:var(--light); border:1px solid var(--rule); max-height:58vh; overflow:auto; }
 canvas { display:block; max-width:100%; height:auto; margin:auto; }
 @media (max-width:780px) {

@@ -138,6 +138,8 @@
 .school-day-info li button { margin-left: 8px; padding: 3px 8px; }
 .school-panel-content .button { margin-top: 14px; }
 .school-png-scope { display: grid; gap: 6px; }
+.school-png-pages:not([hidden]) { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.school-png-preview { max-height: 49vh; overflow: auto; }
 
 @media (max-width: 550px) {
   .school-month-grid td { padding: 3px; height: 70px; }

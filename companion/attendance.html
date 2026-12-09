@@ -83,13 +83,18 @@
   <dialog id="image-dialog" aria-labelledby="image-title">
     <h2 id="image-title">Calendário para WhatsApp</h2>
     <form method="dialog" class="image-actions">
-      <label for="image-choice">Meses <select id="image-choice"></select></label>
+      <label for="image-choice">Meses para exportar <select id="image-choice"></select></label>
       <div class="actions">
         <button id="image-download" type="button" class="primary">Baixar PNG</button>
         <button type="submit">Fechar</button>
       </div>
     </form>
-    <div class="image-preview">
+    <div id="image-pages" class="actions image-pages" hidden>
+      <button id="image-prev" type="button">Anterior</button>
+      <span id="image-page-info" aria-live="polite"></span>
+      <button id="image-next" type="button">Próximo</button>
+    </div>
+    <div class="image-preview" id="image-preview">
       <canvas id="image-canvas" role="img" aria-label="Prévia do calendário para WhatsApp"></canvas>
     </div>
     <p id="image-status" role="status"></p>

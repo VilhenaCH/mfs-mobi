@@ -18,8 +18,7 @@ async function findMonitora() {
   for (const tab of tabs.sort((a,b) => (b.lastAccessed || 0) - (a.lastAccessed || 0))) {
     const location = new URL(tab.url);
     if (location.origin !== monitora || (location.hash.slice(1) || location.pathname).split("?")[0] !== "/") continue;
-    const inventory = await chrome.tabs.sendMessage(tab.id,{type:"MONITORA_ATTENDANCE_INVENTORY"}).catch(() => null);
-    if (inventory?.home) return {id:tab.id};
+    return {id:tab.id};
   }
   return {id:null};
 }
@@ -75,11 +74,13 @@ async function nativeScan(owner,range) {
       cancelled:() => owner.cancelled,
       onProgress:message => set("running",message)
     });
-    const total = result ? Object.keys(result.outcomes).length : 0;
-    const failures = result ? Object.values(result.outcomes).filter(outcome => outcome.error).length : 0;
-    if (owner.cancelled) await set("cancelled","Consulta interrompida. Escolas processadas: " + total + ".");
-    else await set("completed","Consulta concluída. Escolas processadas: " + total
-      + (failures ? ". Com falha de leitura: " + failures : "") + ".");
+    const total = result ? result.schools.filter(school => A.schoolReadComplete(result.outcomes[school.id])).length : 0;
+    if (owner.cancelled) await set("cancelled","Consulta interrompida. Escolas confirmadas: " + total + ".");
+    else if (result?.complete && total === result.schools.length) {
+      await set("completed","Consulta concluída. Escolas confirmadas: " + total + " de " + result.schools.length + ".");
+    } else {
+      await set("failed","A sincronização foi interrompida antes da confirmação de todas as escolas.");
+    }
   } catch (error) {
     await set("failed",error.message || "A consulta ao Monitora foi interrompida.");
   } finally {

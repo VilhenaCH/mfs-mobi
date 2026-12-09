@@ -1,4 +1,4 @@
-MFS COMPANION — MONITORA | versão 0.6.3
+MFS COMPANION — MONITORA | versão 0.6.4
 
 INSTALAÇÃO NO OPERA GX
 1. Pare qualquer lote ou consulta em andamento.
@@ -15,10 +15,11 @@ CONSULTA E COBRANÇA
    Limpe os filtros da página para incluir a lista completa disponível.
 2. Clique no ícone da extensão e em Consultar frequência por escola.
 3. Informe Data inicial e Data final. Clique em Consultar escolas. A extensão
-   fixa a lista inicial em ordem alfabética e identifica cada escola pelo seu
-   ID. Usa a aba original para abrir a escola, ler o calendário, salvar o
-   resultado e clicar em Voltar antes da próxima escola. Mantenha abertas as
-   abas do Monitora e da extensão.
+   aguarda a lista completa e abre cada escola em ordem alfabética na aba do
+   Monitora. Ela confirma os meses do período antes de salvar e volta à lista.
+   Se a leitura ficar incompleta, tenta novamente só nas escolas que faltam.
+   Mantenha abertas as abas do Monitora e da extensão. Você pode usar Parar
+   para interromper a consulta e manter as leituras já confirmadas.
 4. Abra um cartão da escola para ver seu calendário mensal. Clique em um dia
    para ver os turnos, as mudanças observadas e as liberações confirmadas.
    Use Todas as escolas para voltar à grade. O Relatório diário reúne os
@@ -31,9 +32,9 @@ CONSULTA E COBRANÇA
    indicador reaparece verde-turquesa. Observações anteriores continuam disponíveis
    se o indicador não reaparecer ou mudar para uma situação desconhecida.
 7. Em Imagem do calendário, escolha um mês, Todos os meses ou Somente meses
-   com pendências. Baixe o PNG para anexar no WhatsApp. A imagem identifica
-   os turnos pendentes e as liberações confirmadas no histórico. As letras P
-   e L ficam no canto do dia. Os turnos com frequência confirmada têm verde.
+   com pendências. Use Anterior e Próximo e baixe um PNG vertical por mês
+   para anexar à cobrança no WhatsApp. As letras P e L ficam no canto do dia.
+   Os turnos com frequência confirmada aparecem em verde.
 8. Em Opções do MFS Companion, clique em Abrir MFS Mobi. Na interface do
    próprio MFS, use Sync Monitora para consultar a frequência e atualizar
    os painéis existentes. O portal usa o mesmo histórico local da extensão.

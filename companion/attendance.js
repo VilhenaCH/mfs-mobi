@@ -99,7 +99,7 @@
 
   function schoolNote(info) {
     const {last, matches, outcome, items} = info;
-    if (outcome?.error) return "Consulta com falha. " + outcome.error;
+    if (outcome?.error) return (running ? "Aguardando nova leitura. " : "Consulta incompleta. ") + outcome.error;
     if (!last) return "Ainda sem leitura deste calendário.";
     const parts = ["Última leitura em " + timestamp(last.time) + "."];
     if (!matches) parts.push("O último recorte desta escola foi de " + A.formatDate(last.from) + " a " + A.formatDate(last.to) + ".");
@@ -400,17 +400,18 @@
       cancelled = false;
       setRunning(true);
       await withAttendanceLock(async () => {
-        await globalThis.MfsAttendanceScan.run(range,{
+        const result = await globalThis.MfsAttendanceScan.run(range,{
           sourceId,
           findSource:async () => (await chrome.runtime.sendMessage({type:"MFS_FIND_MONITORA"}))?.id,
           tabMessage:(tab,message) => chrome.tabs.sendMessage(tab,message),
           navigate:(tab,url) => chrome.tabs.update(tab,{url}),
           load,
           persist:async next => { await persist(next); paint(); },
-          cancelled:() => cancelled,
+          cancelled:() => cancelled || !canWrite,
           onProgress:say
         });
-        showRun();
+        if (result) showRun();
+        else say("Consulta interrompida antes de confirmar a lista de escolas.");
       });
     } catch (error) {
       actionError(error);
@@ -426,8 +427,9 @@
     const outcomes = Object.values(run.outcomes);
     const errors = outcomes.filter(outcome => outcome.error).length;
     const partial = outcomes.filter(outcome => outcome.missing?.length).length;
-    const parts = [outcomes.length + " de " + run.schools.length + (run.schools.length === 1 ? " escola processada." : " escolas processadas.")];
-    if (outcomes.length < run.schools.length) parts.push("Consulta interrompida.");
+    const total = run.schools.filter(school => A.schoolReadComplete(run.outcomes[school.id])).length;
+    const status = run.cancelled ? "Consulta interrompida. " : run.complete && total === run.schools.length ? "Consulta concluída. " : "";
+    const parts = [status + total + " de " + run.schools.length + (run.schools.length === 1 ? " escola confirmada." : " escolas confirmadas.")];
     if (errors) parts.push(errors + " com falha.");
     if (partial) parts.push(partial + " com meses sem leitura.");
     if (run.added) parts.push(run.added === 1 ? "1 escola incluída na lista." : run.added + " escolas incluídas na lista.");
@@ -505,10 +507,22 @@
   };
   function renderImage() {
     const choice = $("image-choice").value;
-    const {school,months,pendingMonths} = imageRequest;
+    const {school,months,pendingMonths,index} = imageRequest;
     const shown = choice === pendingImageScope ? pendingMonths : choice ? months.filter(entry => entry.month === choice) : months;
-    globalThis.MonitoraCalendarImage.render($("image-canvas"),school,shown);
+    const current = shown[index];
+    imageRequest.current = current;
+    $("image-pages").hidden = shown.length < 2;
+    $("image-page-info").textContent = "Mês " + (index + 1) + " de " + shown.length + " · Um PNG por mês";
+    $("image-prev").disabled = index === 0;
+    $("image-next").disabled = index >= shown.length - 1;
+    $("image-download").disabled = !current;
+    $("image-preview").hidden = !current;
     $("image-status").textContent = pendingMonths.length ? "" : "O relatório não tem meses com pendências.";
+    if (!current) return;
+    const canvas = $("image-canvas");
+    canvas.setAttribute("aria-label","Calendário para WhatsApp de " + formatMonth(current.month));
+    globalThis.MonitoraCalendarImage.render(canvas,school,current);
+    $("image-preview").scrollTop = 0;
   }
   function shareMonths(record) {
     if (!record) return [];
@@ -522,7 +536,7 @@
       const months = shareMonths(record);
       if (!months.length) throw new Error("Não há registros de frequência para incluir na imagem.");
       const pendingMonths = A.imageMonthsWithPending(months,record?.report);
-      imageRequest = {school,months,pendingMonths};
+      imageRequest = {school,months,pendingMonths,index:0};
       const options = months.map(({month}) => new Option(formatMonth(month),month));
       if (months.length > 1) options.unshift(new Option("Todos os meses",""));
       const pendingOption = new Option("Somente meses com pendências",pendingImageScope);
@@ -533,16 +547,18 @@
       $("image-dialog").showModal();
     } catch (error) { actionError(error); }
   };
-  $("image-choice").onchange = renderImage;
+  $("image-choice").onchange = () => { imageRequest.index = 0; renderImage(); };
+  $("image-prev").onclick = () => { imageRequest.index -= 1; renderImage(); };
+  $("image-next").onclick = () => { imageRequest.index += 1; renderImage(); };
   $("image-download").onclick = () => {
-    const suffix = $("image-choice").value || "meses-do-relatorio";
-    const name = C.normalize(imageRequest.school.name).replace(/[^a-z0-9]+/g,"-").replace(/^-|-$/g,"").slice(0,70);
+    const {school,current} = imageRequest;
+    const name = C.normalize(school.name).replace(/[^a-z0-9]+/g,"-").replace(/^-|-$/g,"").slice(0,70);
     $("image-canvas").toBlob(blob => {
       if (!blob) {
         $("image-status").textContent = "Não foi possível gerar a imagem.";
         return;
       }
-      download(blob,"frequencia-" + (name || imageRequest.school.id) + "-" + suffix + ".png");
+      download(blob,"frequencia-" + (name || school.id) + "-" + current.month + ".png");
       $("image-status").textContent = "PNG preparado para download.";
     },"image/png");
   };

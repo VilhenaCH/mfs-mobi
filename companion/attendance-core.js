@@ -233,6 +233,8 @@
     return {...record, releases};
   }
 
+  const schoolReadComplete = outcome => Boolean(outcome && !outcome.error && !outcome.missing?.length);
+
   async function scanSchools(schools, {read, save, back, cancelled}) {
     let count = 0;
     for (const school of schools) {
@@ -255,7 +257,7 @@
   }
 
   const api = {origin, statuses, pending, formatDate, entryKey, schoolId, schoolQueue, reconcileRoster, period, days, monthGrid, markerStatus,
-    mergeScan, calendar, dailyReport, reportCharge, reportSQL, imageMonths, imageMonthsWithPending, recordRelease, scanSchools};
+    mergeScan, calendar, dailyReport, reportCharge, reportSQL, imageMonths, imageMonthsWithPending, recordRelease, schoolReadComplete, scanSchools};
   globalThis.MonitoraAttendance = api;
   if (typeof module !== "undefined") module.exports = api;
 })();

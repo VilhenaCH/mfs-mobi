@@ -63,11 +63,11 @@
 
   function calendarSnapshot(range) {
     const headings = monthHeadings();
-    const months = new Set();
+    const coverage = new Map();
     const rows = [];
     let calendarFound = false;
     for (const table of document.querySelectorAll("table")) {
-      if (!shown(table)) continue;
+      if (!shown(table) || table.closest('[aria-busy="true"]')) continue;
       const heading = headings.findLast(({node}) => node.compareDocumentPosition(table) & Node.DOCUMENT_POSITION_FOLLOWING);
       if (!heading) continue;
       const grid = C.buildGrid([...table.rows].map(row => [...row.cells]));
@@ -77,21 +77,31 @@
       const {year, month} = heading.month;
       const monthKey = year + "-" + String(month).padStart(2, "0");
       if (!range.months.includes(monthKey)) continue;
-      months.add(monthKey);
+      if (!coverage.has(monthKey)) coverage.set(monthKey,{days:new Set(), populated:false});
+      const observed = coverage.get(monthKey);
+      for (const header of headers) observed.days.add(C.dayNumber(header.textContent));
+      observed.populated ||= /\bDias\s+Letivos:\s*0\b/i.test(table.textContent);
       const visited = new Set(headers);
       grid.forEach((row,r) => row.forEach((cell,c) => {
         if (visited.has(cell)) return;
         visited.add(cell);
         const candidates = [...cell.querySelectorAll("a,button,span,div,[data-turno]")].filter(node => shown(node) && markerTurn(node));
         const markers = candidates.filter(node => !candidates.some(other => other !== node && node.contains(other) && markerTurn(other) === markerTurn(node)));
-        if (!markers.length) return;
+        if (!markers.length) {
+          observed.populated ||= /^[SD\s]+$/.test(cell.textContent.trim());
+          return;
+        }
         let date;
         try { date = C.dateForCell(grid,r,c,heading.month); } catch { return; }
+        observed.populated = true;
         if (date < range.from || date > range.to) return;
         for (const node of markers) rows.push({date,turn:markerTurn(node),status:markerStatus(node,cell,markers.length)});
       }));
     }
-    return {calendarFound, months:[...months], rows};
+    const months = [...coverage].filter(([month,{days,populated}]) => populated
+      && A.monthGrid(month).every(date => !date || date < range.from || date > range.to || days.has(Number(date.slice(-2)))))
+      .map(([month]) => month);
+    return {calendarFound,months,rows};
   }
 
   function schoolCount() {
