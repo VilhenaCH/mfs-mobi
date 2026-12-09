@@ -1926,6 +1926,25 @@ function nativeReportText(title,school,text,back) {
   reportButton(actions,"Copiar",() => copyText(text),true);
 }
 
+function renderStackedCalendar(canvas,record,months) {
+  const images = months.map(month => {
+    const image = document.createElement("canvas");
+    globalThis.MonitoraCalendarImage.render(image,record,month);
+    return image;
+  });
+  const gap = 12;
+  canvas.width = images[0].width;
+  canvas.height = images.reduce((height,image) => height + image.height,0) + gap * (images.length - 1);
+  const context = canvas.getContext("2d");
+  context.fillStyle = "#e7edff";
+  context.fillRect(0,0,canvas.width,canvas.height);
+  let top = 0;
+  for (const image of images) {
+    context.drawImage(image,0,top);
+    top += image.height + gap;
+  }
+}
+
 function nativeReportImage(record,months,back) {
   const {body,actions} = nativeReportView("Imagem para WhatsApp",record.name);
   const canvas = document.createElement("canvas");
@@ -1941,7 +1960,7 @@ function nativeReportImage(record,months,back) {
   body.append(scope);
   if (!pending.length) body.append(schoolElement("p","Nenhum mês tem pendências no relatório selecionado.","muted"));
   let index = 0;
-  let current;
+  let filenameSuffix;
   const pages = schoolElement("div","","school-png-pages");
   const previous = reportButton(pages,"Anterior",() => { index -= 1; update(); });
   const pageInfo = schoolElement("span","","muted");
@@ -1949,28 +1968,40 @@ function nativeReportImage(record,months,back) {
   pages.append(pageInfo);
   const next = reportButton(pages,"Próximo",() => { index += 1; update(); });
   const preview = schoolElement("div","","school-png-preview");
+  const combinedInfo = schoolElement("p","","muted");
+  combinedInfo.setAttribute("aria-live","polite");
   preview.append(canvas);
-  body.append(pages,preview);
+  body.append(pages,combinedInfo,preview);
   reportButton(actions,"Voltar",back);
   const download = reportButton(actions,"Baixar PNG",() => {
-    const filename = "frequencia-" + record.id + "-" + current.month + ".png";
+    const filename = "frequencia-" + record.id + "-" + filenameSuffix + ".png";
     canvas.toBlob(blob => {
       if (!blob) return showToast("Não foi possível gerar a imagem.");
       downloadNativeFile(blob,filename);
     });
   },true);
   function update() {
-    const chosen = select.value === "meses-com-pendencias" ? pending : select.value ? months.filter(month => month.month === select.value) : months;
-    current = chosen[index];
-    pages.hidden = chosen.length < 2;
+    const pendingOnly = select.value === pendingOption.value;
+    const chosen = pendingOnly ? pending : select.value ? months.filter(month => month.month === select.value) : months;
+    const current = chosen[index];
+    const combined = pendingOnly && chosen.length > 1;
+    filenameSuffix = combined ? pendingOption.value : current?.month;
+    combinedInfo.hidden = !combined;
+    combinedInfo.textContent = combined ? chosen.length + " meses em um PNG" : "";
+    pages.hidden = pendingOnly || chosen.length < 2;
     pageInfo.textContent = "Mês " + (index + 1) + " de " + chosen.length + " · Um PNG por mês";
     previous.disabled = index === 0;
     next.disabled = index >= chosen.length - 1;
     preview.hidden = !current;
     download.disabled = !current;
     if (!current) return;
-    canvas.setAttribute("aria-label","Calendário para WhatsApp de " + monthLabel(current.month));
-    globalThis.MonitoraCalendarImage.render(canvas,record,current);
+    if (combined) {
+      canvas.setAttribute("aria-label","Calendários para WhatsApp de " + chosen.map(month => monthLabel(month.month)).join(", "));
+      renderStackedCalendar(canvas,record,chosen);
+    } else {
+      canvas.setAttribute("aria-label","Calendário para WhatsApp de " + monthLabel(current.month));
+      globalThis.MonitoraCalendarImage.render(canvas,record,current);
+    }
     preview.scrollTop = 0;
   }
   select.onchange = () => { index = 0; update(); };
@@ -2008,6 +2039,11 @@ function exportNativeReports() {
 function nativeReportRelease(record,rows,back) {
   const {body,actions} = nativeReportView("Registrar liberação aplicada",record.name);
   reportParagraph(body,"Marque os turnos cujo ajuste já foi liberado.");
+  const bulk = schoolElement("label",null,"native-release-row");
+  const selectAll = document.createElement("input");
+  selectAll.type = "checkbox";
+  bulk.append(selectAll,schoolElement("strong","Selecionar todos os dias e turnos"));
+  body.append(bulk);
   const choices = rows.map(row => {
     const label = document.createElement("label");
     label.className = "native-release-row";
@@ -2017,6 +2053,16 @@ function nativeReportRelease(record,rows,back) {
     body.append(label);
     return {row,checkbox};
   });
+  selectAll.onchange = () => {
+    for (const {checkbox} of choices) checkbox.checked = selectAll.checked;
+  };
+  for (const {checkbox} of choices) {
+    checkbox.onchange = () => {
+      const selected = choices.filter(item => item.checkbox.checked).length;
+      selectAll.checked = selected === choices.length;
+      selectAll.indeterminate = selected > 0 && !selectAll.checked;
+    };
+  }
   reportButton(actions,"Voltar",back);
   const apply = reportButton(actions,"Confirmar registro local",async () => {
     const selected = choices.filter(item => item.checkbox.checked).map(({row}) => ({date:row.date,turn:row.turn}));
