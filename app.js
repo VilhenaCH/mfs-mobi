@@ -1066,9 +1066,10 @@ async function buildChargeGroups(date, selectedShift = "TODOS") {
     effectiveShiftsForSchool(id, record).forEach(shift=>{
       if ((selectedShift !== "TODOS" && selectedShift !== shift) || !["R","B"].includes(statusChar(record,shift,day))) return;
       const meta=state.schools[id]||{};
-      if(!groups.has(id)) groups.set(id,{id,schoolName:meta.name||id,area:meta.area||"",shifts:[]});
+      if(!groups.has(id)) groups.set(id,{id,schoolName:meta.name||id,area:meta.area||"",shifts:[],releasedByShift:{}});
       const group=groups.get(id);
       if(!group.shifts.includes(shift)) group.shifts.push(shift);
+      group.releasedByShift[shift] = record.releases?.[day]?.[shift];
     });
   });
   return {groups:[...groups.values()].sort((a,b)=>a.schoolName.localeCompare(b.schoolName,"pt-BR"))};
@@ -1089,15 +1090,21 @@ function naturalShiftText(shifts) {
 }
 
 function chargeMessage(group,date) {
+  const A = globalThis.MonitoraAttendance;
+  const releases = state.nativeSnapshot?.schools?.[group.id]?.releases;
+  const pending = group.shifts.map(shift => ({
+    date,turn:shiftCode(shift),releasedAt:group.releasedByShift?.[shift]
+  }));
   if (isNativeMonth(date.slice(0,7))) {
-    return globalThis.MonitoraAttendance.reportCharge({name:group.schoolName},{pending:group.shifts.map(shift => ({date,turn:shiftCode(shift)}))});
+    return A.reportCharge({name:group.schoolName,releases},{pending});
   }
-  const greeting = greetingByTime();
+  const greeting = A.chargeGreeting().toLowerCase();
   const today = localISODate();
   const dateText = date === today ? "a frequência de hoje" : `a frequência do dia ${formatDateBR(date)}`;
   const shiftText = naturalShiftText(group.shifts);
   const shiftPhrase = group.shifts.length === 1 ? `no turno ${shiftText}` : `nos turnos ${shiftText}`;
-  return `Olá, ${greeting}! Venho comunicar que, ao verificar ${dateText}, identifiquei que ela ainda está pendente no sistema ${shiftPhrase}. Você consegue confirmar para mim se a frequência foi realizada corretamente ou se houve algum problema? Caso ainda seja necessário algum ajuste, pode me informar se está disponível para eu liberar a correção da frequência e deixarmos tudo ok? Obrigado!`;
+  const message = `Olá, ${greeting}! Venho comunicar que, ao verificar ${dateText}, identifiquei que ela ainda está pendente no Mobieduca ${shiftPhrase}. Você consegue confirmar para mim se a frequência foi realizada corretamente ou se houve algum problema?`;
+  return [message,A.chargeReleaseRequest(pending,releases),"Obrigado!"].filter(Boolean).join("\n\n");
 }
 
 function copyText(text) {
@@ -1279,7 +1286,30 @@ function beginPendingDrag(event,button){if(event.button!==0||button.dataset.stat
 function movePendingDrag(button){if(!state.dragSelection?.active||button.dataset.statusChar!=="R")return;const month=button.dataset.month||state.month;const key=button.dataset.selectionKey||selectionKey(button.dataset.schoolId,button.dataset.day,button.dataset.shift,month);if(key!==state.dragSelection.startKey)state.dragSelection.moved=true;selectPendingChip(button);}
 function finishPendingDrag(){if(!state.dragSelection?.active)return;const moved=state.dragSelection.moved;state.dragSelection=null;document.body.classList.remove("bulk-selecting");if(moved){state.suppressStatusClickUntil=Date.now()+350;updateBulkBar();}else{clearBulkSelection();}}
 
-function bulkChargeMessages(){const groups=new Map();for(const item of state.bulkSelection.values()){if(!groups.has(item.schoolId))groups.set(item.schoolId,{schoolId:item.schoolId,schoolName:state.schools[item.schoolId]?.name||item.schoolId,dates:new Map()});const g=groups.get(item.schoolId);const date=`${item.month}-${pad2(item.day)}`;if(!g.dates.has(date))g.dates.set(date,[]);g.dates.get(date).push(item.shift);}return [...groups.values()].map(group=>{const greeting=greetingByTime();const pieces=[...group.dates.entries()].sort().map(([date,shifts])=>`${date===localISODate()?"hoje":formatDateBR(date)} (${naturalShiftText(shifts)})`);const datesText=pieces.length===1?pieces[0]:pieces.length===2?pieces.join(" e "):`${pieces.slice(0,-1).join(", ")} e ${pieces.at(-1)}`;return `Olá, ${greeting}! Ao revisar as frequências da ${group.schoolName}, verifiquei que ainda existem pendências em ${datesText}. Você consegue confirmar para mim se essas frequências foram realizadas corretamente ou se houve algum problema? Caso ainda seja necessário algum ajuste, me avise se está disponível para eu liberar a correção e deixarmos tudo certo. Obrigado!`;});}
+function bulkChargeMessages() {
+  const A = globalThis.MonitoraAttendance;
+  const groups = new Map();
+  for (const {schoolId,month,day,shift} of state.bulkSelection.values()) {
+    if (!groups.has(schoolId)) groups.set(schoolId,{dates:new Map(),pending:[]});
+    const group = groups.get(schoolId);
+    const date = month + "-" + pad2(day);
+    if (!group.dates.has(date)) group.dates.set(date,[]);
+    group.dates.get(date).push(shift);
+    const record = editableRecordForMonth(schoolId,month);
+    group.pending.push({date,turn:shiftCode(shift),releasedAt:record?.releases?.[day]?.[shift]});
+  }
+  const greeting = A.chargeGreeting().toLowerCase();
+  const today = localISODate();
+  return [...groups].map(([schoolId,group]) => {
+    const name = state.schools[schoolId]?.name || schoolId;
+    const pieces = [...group.dates].sort(([a],[b]) => a.localeCompare(b)).map(([date,shifts]) =>
+      `${date === today ? "hoje" : formatDateBR(date)} (${naturalShiftText(shifts)})`);
+    const datesText = pieces.length < 3 ? pieces.join(" e ") : pieces.slice(0,-1).join(", ") + " e " + pieces.at(-1);
+    const message = `Olá, ${greeting}! Ao revisar as frequências da ${name}, verifiquei que ainda existem pendências no Mobieduca em ${datesText}. Você consegue confirmar para mim se essas frequências foram realizadas corretamente ou se houve algum problema?`;
+    const releases = state.nativeSnapshot?.schools?.[schoolId]?.releases;
+    return [message,A.chargeReleaseRequest(group.pending,releases),"Obrigado!"].filter(Boolean).join("\n\n");
+  });
+}
 function copyBulkCharges(){const messages=bulkChargeMessages();if(!messages.length)return;copyText(messages.join("\n\n--------------------\n\n"));showToast(`${messages.length} cobrança(s) gerada(s) a partir da seleção.`);}
 
 async function applyBulkStatus(){

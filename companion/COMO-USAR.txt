@@ -1,4 +1,4 @@
-MFS COMPANION — MONITORA | versão 0.6.5
+MFS COMPANION — MONITORA | versão 0.6.6
 
 INSTALAÇÃO NO OPERA GX
 1. Pare qualquer lote ou consulta em andamento.
@@ -27,7 +27,9 @@ CONSULTA E COBRANÇA
 5. A cobrança para WhatsApp e o SQL são preparados para todas as pendências
    do relatório assim que ele é salvo. A cobrança agrupa os turnos por data
    e o SQL contém apenas as instruções INSERT. Abra e copie o texto na ficha
-   da escola. Também é possível baixar um TXT com todas as escolas.
+   da escola. A saudação segue o horário de Brasília. A cobrança só pede
+   para ligar o AnyDesk quando há um turno pendente sem liberação registrada.
+   Também é possível baixar um TXT com todas as escolas.
 6. Ao consultar novamente, a extensão registra a regularização quando o
    indicador reaparece verde-turquesa. Observações anteriores continuam disponíveis
    se o indicador não reaparecer ou mudar para uma situação desconhecida.

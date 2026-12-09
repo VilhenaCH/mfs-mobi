@@ -9,6 +9,9 @@
   const formatDate = date => date.split("-").reverse().join("/");
   const entryKey = ({date, turn}) => date + "|" + turn;
   const schoolOrder = new Intl.Collator("pt-BR",{numeric:true,sensitivity:"base"});
+  const chargeHour = new Intl.DateTimeFormat("pt-BR",{
+    timeZone:"America/Sao_Paulo",hour:"2-digit",hourCycle:"h23"
+  });
 
   function schoolId(value) {
     try {
@@ -147,17 +150,33 @@
     return [...rows.values()].sort((a,b) => a.date.localeCompare(b.date) || order.indexOf(a.turn) - order.indexOf(b.turn));
   }
 
-  function charge(school, selected) {
+  function chargeGreeting(now = new Date()) {
+    const hour = Number(chargeHour.format(now));
+    if (hour >= 5 && hour < 12) return "Bom dia";
+    if (hour >= 12 && hour < 18) return "Boa tarde";
+    return "Boa noite";
+  }
+
+  function chargeReleaseRequest(rows, releases) {
+    return rows.some(row => !row.releasedAt && !releases?.[entryKey(row)])
+      ? "Por favor, ligue o AnyDesk do computador da escola para que eu possa liberar para ajuste os dias que ainda estão sem liberação."
+      : "";
+  }
+
+  function charge(school, selected, now) {
+    const rows = selectedRows(selected);
     const dates = new Map();
-    for (const item of selectedRows(selected)) {
+    for (const item of rows) {
       if (!dates.has(item.date)) dates.set(item.date,[]);
       dates.get(item.date).push(C.turns[item.turn]);
     }
+    const request = chargeReleaseRequest(rows,school.releases);
     return [
-      "Olá, equipe da escola " + school.name + "!",
+      chargeGreeting(now) + ", equipe da escola " + school.name + "!",
       "",
       "Pedimos a conferência e a regularização dos registros de frequência abaixo no Mobieduca:",
       ...[...dates].map(([date,turns]) => "• " + formatDate(date) + " — " + turns.join(", ")),
+      ...(request ? ["",request] : []),
       "",
       "Ficamos à disposição."
     ].join("\n");
@@ -177,7 +196,7 @@
     return {from:range.from,to:range.to,generatedAt,missing,pending:rows};
   }
 
-  const reportCharge = (school, report) => charge(school,report.pending);
+  const reportCharge = (school, report, now) => charge(school,report.pending,now);
   const reportSQL = report => adjustmentSQL(report.pending);
 
   function imageMonths(report, releases = {}, observations = []) {
@@ -257,7 +276,8 @@
   }
 
   const api = {origin, statuses, pending, formatDate, entryKey, schoolId, schoolQueue, reconcileRoster, period, days, monthGrid, markerStatus,
-    mergeScan, calendar, dailyReport, reportCharge, reportSQL, imageMonths, imageMonthsWithPending, recordRelease, schoolReadComplete, scanSchools};
+    mergeScan, calendar, dailyReport, chargeGreeting, chargeReleaseRequest, reportCharge, reportSQL,
+    imageMonths, imageMonthsWithPending, recordRelease, schoolReadComplete, scanSchools};
   globalThis.MonitoraAttendance = api;
   if (typeof module !== "undefined") module.exports = api;
 })();

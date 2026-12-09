@@ -490,7 +490,8 @@
   $("charge").onclick = () => {
     try {
       const {school} = prepared();
-      output("Cobrança para WhatsApp",A.reportCharge(school,summary(school.id).record.report));
+      const {record} = summary(school.id);
+      output("Cobrança para WhatsApp",A.reportCharge({...school,releases:record.releases},record.report));
     } catch (error) { actionError(error); }
   };
   $("sql").onclick = () => {
