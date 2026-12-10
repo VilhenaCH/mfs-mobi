@@ -1,4 +1,4 @@
-MFS COMPANION — MONITORA | versão 0.6.6
+MFS COMPANION — MONITORA | versão 0.6.7
 
 INSTALAÇÃO NO OPERA GX
 1. Pare qualquer lote ou consulta em andamento.
@@ -39,7 +39,9 @@ CONSULTA E COBRANÇA
    Os turnos com frequência confirmada aparecem em verde.
 8. Em Opções do MFS Companion, clique em Abrir MFS Mobi. Na interface do
    próprio MFS, use Sync Monitora para consultar a frequência e atualizar
-   os painéis existentes. O portal usa o mesmo histórico local da extensão.
+   os painéis existentes. Na aba Escolas do MFS, o interruptor de cada cartão
+   define se a escola participa das próximas consultas. A escolha fica no
+   Companion e vale para consultas iniciadas pelo MFS ou pela extensão.
 
 SQL E HISTÓRICO DE LIBERAÇÕES
 O HTML fornecido usa MobiEduca2026.dbo.esAjuste, com as colunas data e turno.

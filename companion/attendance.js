@@ -429,13 +429,16 @@
     const partial = outcomes.filter(outcome => outcome.missing?.length).length;
     const total = run.schools.filter(school => A.schoolReadComplete(run.outcomes[school.id])).length;
     const status = run.cancelled ? "Consulta interrompida. " : run.complete && total === run.schools.length ? "Consulta concluída. " : "";
-    const parts = [status + total + " de " + run.schools.length + (run.schools.length === 1 ? " escola confirmada." : " escolas confirmadas.")];
+    const skipped = run.skipped || 0;
+    const parts = [!run.cancelled && !run.schools.length && skipped ? "Nenhuma escola ativa para consultar."
+      : status + total + " de " + run.schools.length + (run.schools.length === 1 ? " escola confirmada." : " escolas confirmadas.")];
     if (errors) parts.push(errors + " com falha.");
     if (partial) parts.push(partial + " com meses sem leitura.");
     if (run.added) parts.push(run.added === 1 ? "1 escola incluída na lista." : run.added + " escolas incluídas na lista.");
     if (run.removed) parts.push(run.removed === 1 ? "1 escola retirada da lista ativa." : run.removed + " escolas retiradas da lista ativa.");
     if (run.complete === false) parts.push("Lista parcial. As atribuições anteriores foram preservadas.");
-    if (run.expected != null && run.expected !== run.schools.length) parts.push("O painel exibe " + run.expected + " escola(s) no total. Confira filtros ou outras páginas.");
+    if (skipped) parts.push(skipped === 1 ? "1 escola inativa ficou fora da consulta." : skipped + " escolas inativas ficaram fora da consulta.");
+    if (run.expected != null && run.expected !== run.schools.length + skipped) parts.push("O painel exibe " + run.expected + " escola(s) no total. Confira filtros ou outras páginas.");
     say(parts.join(" "));
   }
 

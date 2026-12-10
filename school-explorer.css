@@ -16,6 +16,7 @@
 }
 .school-directory-heading p, .school-detail-heading p { margin: 0; }
 .school-directory-heading .field { width: min(100%, 310px); }
+.school-sync-help { margin: 0 0 14px; font-size: 13px; }
 .school-directory-grid {
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(min(215px, 100%), 1fr));
@@ -40,11 +41,10 @@
   background: var(--panel);
   background: color-mix(in srgb,var(--panel),var(--school-card-tone,var(--panel)) 7%);
   color: var(--text);
-  cursor: pointer;
   text-align: left;
   padding: 14px;
 }
-.school-directory-card:hover {
+.school-directory-card:hover, .school-directory-card:focus-within {
   background: var(--panel-2);
   border-color: var(--accent);
   border-top-color: var(--school-card-tone,var(--accent));
@@ -52,6 +52,18 @@
 .school-directory-card.has-pending { --school-card-tone: var(--pending); }
 .school-directory-card.all-released { --school-card-tone: var(--release-blue); }
 .school-directory-card.is-clear { --school-card-tone: var(--clear-green); }
+.school-card-open {
+  display: grid;
+  grid-template-rows: 1fr auto;
+  gap: 12px;
+  border: 0;
+  padding: 0;
+  background: transparent;
+  color: inherit;
+  text-align: left;
+  font: inherit;
+  cursor: pointer;
+}
 .school-directory-card strong { font-size: 15px; line-height: 1.25; overflow-wrap: anywhere; }
 .school-card-summary {
   display: grid;
@@ -68,6 +80,45 @@
   font-weight: 700;
 }
 .school-card-released-days { color: var(--release-blue); font-weight: 700; }
+.school-sync-control {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  min-height: 32px;
+  border-top: 1px solid var(--line);
+  padding-top: 7px;
+  color: var(--muted);
+  font-size: 12px;
+  cursor: pointer;
+}
+.school-sync-control input {
+  appearance: none;
+  flex: 0 0 34px;
+  height: 20px;
+  margin: 0;
+  padding: 0;
+  border: 1px solid var(--muted);
+  border-radius: 20px;
+  background: var(--panel-3);
+  cursor: inherit;
+}
+.school-sync-control input::before {
+  display: block;
+  width: 12px;
+  height: 12px;
+  margin: 3px;
+  border-radius: 50%;
+  background: var(--text);
+  content: "";
+}
+.school-sync-control input:checked { background: var(--accent); border-color: var(--accent); }
+.school-sync-control input:checked::before { transform: translateX(14px); }
+.school-sync-control:has(input:disabled) { opacity: .58; cursor: default; }
+.school-card-open:focus-visible, .school-sync-control input:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 3px;
+}
 .school-back { margin-bottom: 14px; }
 .school-back::before {
   content: "";

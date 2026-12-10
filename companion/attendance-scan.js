@@ -87,11 +87,12 @@
 
     const data = await inventory();
     if (!data || cancelled()) return;
-    const schools = data.schools;
-    const roster = A.reconcileRoster(model.roster || [...Object.values(model.schools),...(model.run?.schools || [])],schools,true);
+    const excluded = A.syncExclusions(model);
+    const schools = data.schools.filter(school => !excluded.has(school.id));
+    const roster = A.reconcileRoster(model.roster || [...Object.values(model.schools),...(model.run?.schools || [])],data.schools,true);
     const run = {
       range:interval,schools,expected:data.count,complete:true,added:roster.added.length,removed:roster.removed.length,
-      outcomes:{},startedAt:new Date().toISOString(),...(scanId ? {id:scanId} : {})
+      skipped:data.schools.length - schools.length,outcomes:{},startedAt:new Date().toISOString(),...(scanId ? {id:scanId} : {})
     };
     model = {...model,roster:roster.schools,run};
     await persist(model);

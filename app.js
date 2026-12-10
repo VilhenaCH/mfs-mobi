@@ -58,6 +58,7 @@ const state = {
   records: {},
   historicalRecords: {},
   nativeSnapshot: null,
+  schoolSyncSaving: false,
   nativeProjection: null,
   nativeFingerprint: null,
   nativeScan: null,
@@ -1492,6 +1493,17 @@ function schoolCardSummary(id) {
   return {tone,pending,released,note:incomplete ? "Leitura parcial" : ""};
 }
 
+function updateSchoolSyncSwitches() {
+  const supported = Array.isArray(state.nativeSnapshot?.syncExcluded);
+  const available = supported && Boolean(state.nativeProjection);
+  const busy = state.schoolSyncSaving || ["starting","running"].includes(state.nativeScan?.status);
+  const help = $("#schoolSyncHelp");
+  help.hidden = available;
+  help.textContent = supported ? "Faça uma consulta para carregar a lista de escolas do Monitora."
+    : "Conecte o Companion 0.6.7 ou mais recente para configurar a sincronização por escola.";
+  for (const toggle of $$("#schoolDirectoryCards [data-school-sync]")) toggle.disabled = !available || busy;
+}
+
 function renderSchoolDirectory() {
   const selected = state.schools[state.schoolHistoryId];
   if (state.schoolHistoryId && (!selected || selected.active === false)) resetSchoolHistory();
@@ -1504,14 +1516,15 @@ function renderSchoolDirectory() {
   const matching = schools.filter(school => normalizeText([school.name,school.id,school.inep,school.area,school.city].join(" ")).includes(search));
   $("#schoolDirectoryCount").textContent = (search ? matching.length + " de " : "") + schools.length
     + (schools.length === 1 ? " escola" : " escolas");
+  const excluded = globalThis.MonitoraAttendance.syncExclusions(state.nativeSnapshot);
   const cards = matching.map(school => {
     const status = schoolCardSummary(school.id);
-    const item = schoolElement("li");
-    const button = schoolElement("button",null,"school-directory-card");
-    if (status.tone) button.classList.add(status.tone);
+    const item = schoolElement("li",null,"school-directory-card");
+    if (status.tone) item.classList.add(status.tone);
+    const button = schoolElement("button",null,"school-card-open");
     button.type = "button";
     button.dataset.schoolHistory = school.id;
-    const summary = schoolElement("div",null,"school-card-summary");
+    const summary = schoolElement("span",null,"school-card-summary");
     if (status.pending !== undefined) {
       const pending = status.pending + (status.pending === 1 ? " dia pendente de liberação" : " dias pendentes de liberação");
       const released = status.released + (status.released === 1 ? " dia liberado para ajuste" : " dias liberados para ajuste");
@@ -1519,13 +1532,51 @@ function renderSchoolDirectory() {
         schoolElement("span",released,status.released ? "school-card-released-days" : ""));
     }
     if (status.note) summary.append(schoolElement("span",status.note));
-    button.append(schoolElement("strong",school.name || school.id),summary);
-    item.append(button);
+    const name = school.name || school.id;
+    button.append(schoolElement("strong",name),summary);
+    const active = !excluded.has(school.id);
+    const label = schoolElement("label",null,"school-sync-control");
+    const toggle = schoolElement("input");
+    toggle.type = "checkbox";
+    toggle.setAttribute("role","switch");
+    toggle.setAttribute("aria-label","Incluir " + name + " na sincronização");
+    toggle.dataset.schoolSync = school.id;
+    toggle.checked = active;
+    label.append(schoolElement("span",active ? "Ativa na sincronização" : "Inativa na sincronização"),toggle);
+    item.append(button,label);
     return item;
   });
   $("#schoolDirectoryCards").replaceChildren(...cards);
+  updateSchoolSyncSwitches();
   $("#schoolDirectoryEmpty").hidden = Boolean(cards.length);
   $("#schoolDirectoryEmpty").textContent = schools.length ? "Nenhuma escola corresponde à busca." : "Nenhuma escola carregada.";
+}
+
+async function saveSchoolSync(toggle) {
+  const uid = state.user?.uid;
+  if (!uid || !state.profile?.active || state.schoolSyncSaving) return;
+  const schoolId = toggle.dataset.schoolSync;
+  const active = toggle.checked;
+  const restoreFocus = document.activeElement === toggle;
+  state.schoolSyncSaving = true;
+  updateSchoolSyncSwitches();
+  try {
+    const result = await Native.request("MFS_NATIVE_SET_SCHOOL_SYNC",{schoolId,active});
+    if (state.user?.uid !== uid) return;
+    applyNativeSnapshot(result.model);
+    showToast(active ? "Escola incluída nas próximas consultas." : "Escola inativa nas próximas consultas.");
+  } catch (error) {
+    if (state.user?.uid === uid) showToast(error.message);
+  } finally {
+    state.schoolSyncSaving = false;
+    if (state.user?.uid === uid) {
+      renderSchoolDirectory();
+      if (restoreFocus && document.activeElement === document.body) {
+        $$("#schoolDirectoryCards [data-school-sync]").find(input => input.dataset.schoolSync === schoolId)
+          ?.focus({preventScroll:true});
+      }
+    }
+  }
 }
 
 function schoolReportContext() {
@@ -1867,7 +1918,8 @@ function showNativeScan(scan) {
   const busy = scan && ["starting","running"].includes(scan.status);
   $("#startNativeSync").disabled = Boolean(busy);
   $("#stopNativeSync").hidden = !busy;
-    $("#syncResult").textContent = scan?.message || "Companion conectado. Escolha o período da consulta.";
+  $("#syncResult").textContent = scan?.message || "Companion conectado. Escolha o período da consulta.";
+  updateSchoolSyncSwitches();
 }
 
 async function refreshNativeConnection() {
@@ -2146,6 +2198,9 @@ function bindSchoolExplorer() {
   $("#schoolDirectoryCards").addEventListener("click",event => {
     const card = event.target.closest("[data-school-history]");
     if (card) openSchoolHistory(card.dataset.schoolHistory);
+  });
+  $("#schoolDirectoryCards").addEventListener("change",event => {
+    if (event.target.matches("[data-school-sync]")) void saveSchoolSync(event.target);
   });
   $("#returnToSchoolDirectory").addEventListener("click",() => {
     clearBulkSelection();

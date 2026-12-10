@@ -60,7 +60,7 @@
     let latest = null;
     const targets = new Set(Array.isArray(run?.schools) ? run.schools.map(school => String(school?.id)) : []);
     const requestedMonths = run?.range?.months;
-    if (Array.isArray(requestedMonths)) {
+    if (Array.isArray(requestedMonths) && (targets.size || !run.skipped)) {
       for (const month of requestedMonths.filter(validMonth)) recordsByMonth[month] = {};
     }
 

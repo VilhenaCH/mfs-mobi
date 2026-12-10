@@ -53,7 +53,7 @@ async function snapshot() {
   let schools = model.schools;
   if (Array.isArray(model.roster)) schools = Object.fromEntries(model.roster
     .filter(school => Object.hasOwn(model.schools,school.id)).map(school => [school.id,model.schools[school.id]]));
-  return {ok:true,model:{...model,schools},scan};
+  return {ok:true,model:{...model,schools,syncExcluded:[...A.syncExclusions(model)]},scan};
 }
 
 function reserve(owner) {
@@ -77,7 +77,11 @@ async function nativeScan(owner,range) {
     const total = result ? result.schools.filter(school => A.schoolReadComplete(result.outcomes[school.id])).length : 0;
     if (owner.cancelled) await set("cancelled","Consulta interrompida. Escolas confirmadas: " + total + ".");
     else if (result?.complete && total === result.schools.length) {
-      await set("completed","Consulta concluída. Escolas confirmadas: " + total + " de " + result.schools.length + ".");
+      const skipped = result.skipped ? " Fora da consulta: " + result.skipped
+        + (result.skipped === 1 ? " escola inativa." : " escolas inativas.") : "";
+      const summary = !total && result.skipped ? "Nenhuma escola ativa para consultar."
+        : "Consulta concluída. Escolas confirmadas: " + total + " de " + result.schools.length + ".";
+      await set("completed",summary + skipped);
     } else {
       await set("failed","A sincronização foi interrompida antes da confirmação de todas as escolas.");
     }
@@ -109,6 +113,24 @@ function activeSchool(model,id) {
     throw new Error("A escola não está mais na lista do Companion.");
   }
   return model.schools[id] || model.roster?.find(school => school.id === id);
+}
+
+async function setNativeSchoolSync({schoolId,active}) {
+  if (typeof active !== "boolean") throw new Error("Escolha se a escola participa da sincronização.");
+  const owner = {kind:"native-school-sync"};
+  reserve(owner);
+  try {
+    const model = await loadLedger();
+    const school = activeSchool(model,schoolId) || model.run?.schools?.find(item => item.id === schoolId);
+    if (!school) throw new Error("Consulte a lista de escolas do Monitora antes de alterar esta preferência.");
+    const excluded = A.syncExclusions(model);
+    if (active) excluded.delete(schoolId);
+    else excluded.add(schoolId);
+    await chrome.storage.local.set({[ledgerKey]:{...model,syncExcluded:[...excluded]}});
+    return await snapshot();
+  } finally {
+    if (attendanceOwner === owner) attendanceOwner = null;
+  }
 }
 
 async function nativeRelease(message) {
@@ -174,6 +196,8 @@ chrome.runtime.onMessageExternal.addListener((message,sender,reply) => {
         return {ok:true};
       case "MFS_NATIVE_RELEASE":
         return nativeRelease(message);
+      case "MFS_NATIVE_SET_SCHOOL_SYNC":
+        return setNativeSchoolSync(message);
       case "MFS_NATIVE_JUSTIFICATIONS": {
         const school = activeSchool(await loadLedger(),message.schoolId);
         if (!school?.url) throw new Error("A escola não tem endereço no Monitora.");

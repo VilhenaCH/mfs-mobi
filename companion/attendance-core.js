@@ -253,6 +253,7 @@
   }
 
   const schoolReadComplete = outcome => Boolean(outcome && !outcome.error && !outcome.missing?.length);
+  const syncExclusions = model => new Set(Array.isArray(model?.syncExcluded) ? model.syncExcluded : []);
 
   async function scanSchools(schools, {read, save, back, cancelled}) {
     let count = 0;
@@ -277,7 +278,7 @@
 
   const api = {origin, statuses, pending, formatDate, entryKey, schoolId, schoolQueue, reconcileRoster, period, days, monthGrid, markerStatus,
     mergeScan, calendar, dailyReport, chargeGreeting, chargeReleaseRequest, reportCharge, reportSQL,
-    imageMonths, imageMonthsWithPending, recordRelease, schoolReadComplete, scanSchools};
+    imageMonths, imageMonthsWithPending, recordRelease, schoolReadComplete, syncExclusions, scanSchools};
   globalThis.MonitoraAttendance = api;
   if (typeof module !== "undefined") module.exports = api;
 })();

@@ -12,7 +12,7 @@
 <link href="favicon-64.png?v=0.7.1" rel="icon" sizes="64x64" type="image/png"/>
 <link href="apple-touch-icon.png?v=0.7.1" rel="apple-touch-icon"/>
 <link href="style.css?v=1.1.0" rel="stylesheet"/>
-<link href="school-explorer.css?v=1.2.5" rel="stylesheet"/>
+<link href="school-explorer.css?v=1.2.7" rel="stylesheet"/>
 </head>
 <body>
 <div aria-hidden="true" class="motion-scene">
@@ -105,7 +105,7 @@
 </nav>
 <div class="sidebar-bottom">
 <div class="storage-chip"><span class="pulse-dot"></span><div><strong>Cloud Firestore</strong><small>Sincronização protegida</small></div></div>
-<div class="version">MFS v1.2.6 · Companion</div>
+<div class="version">MFS v1.2.7 · Companion</div>
 </div>
 </aside>
 <div class="workspace">
@@ -165,6 +165,7 @@
     <div><h2>Escolas</h2><p id="schoolDirectoryCount" class="muted" aria-live="polite"></p></div>
     <div class="field"><label for="schoolDirectorySearch">Buscar escola</label><input id="schoolDirectorySearch" type="search" autocomplete="off"></div>
   </div>
+  <p id="schoolSyncHelp" class="muted school-sync-help" hidden></p>
   <ul id="schoolDirectoryCards" class="school-directory-grid"></ul>
   <p id="schoolDirectoryEmpty" class="muted" hidden></p>
 </div>
@@ -333,7 +334,7 @@
 <header class="modal-header"><div><p class="eyebrow">MFS Companion</p><h3>Sync Monitora</h3></div><button class="modal-close" id="closeSyncModal" type="button">×</button></header>
 <div class="modal-body">
 <p class="muted">Deixe a página inicial do Monitora aberta. O Companion traz o resultado para os calendários e para a central do MFS.</p>
-<p class="muted"><a href="downloads/mfs-companion-opera-v0.6.6.zip" download>Baixar o MFS Companion para Opera GX</a></p>
+<p class="muted"><a href="downloads/mfs-companion-opera-v0.6.7.zip" download>Baixar o MFS Companion para Opera GX</a></p>
 <div class="field"><label for="syncCompanionId">ID do Companion</label><input id="syncCompanionId" type="text" maxlength="32" autocomplete="off" spellcheck="false"></div>
 <div class="editor-context"><div class="field"><label for="syncFrom">Data inicial</label><input id="syncFrom" type="date"></div><div class="field"><label for="syncTo">Data final</label><input id="syncTo" type="date"></div></div>
 <div class="sync-result" id="syncResult" role="status">Escolha o período da consulta.</div>
@@ -352,9 +353,9 @@
 <div aria-live="polite" class="toast" id="toast" role="status"></div>
 <script src="firebase-config.js?v=1.0.1"></script>
 <script src="companion/core.js?v=0.6.2"></script>
-<script src="companion/attendance-core.js?v=0.6.6"></script>
+<script src="companion/attendance-core.js?v=0.6.7"></script>
 <script src="companion/attendance-image.js?v=0.6.4"></script>
-<script src="mfs-attendance-model.js?v=0.6.2"></script>
-<script src="app.js?v=1.2.6" type="module"></script>
+<script src="mfs-attendance-model.js?v=1.2.7"></script>
+<script src="app.js?v=1.2.7" type="module"></script>
 </body>
 </html>
